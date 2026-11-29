@@ -69,6 +69,93 @@ namespace PercivalMM.Core.Models
         public bool DeployToGameRoot { get; set; }
         public bool RequiresD3d11Override { get; set; }
         public bool RequiresDxgiOverride { get; set; }
+                private int? _nexusModId;
+        public int? NexusModId
+        {
+            get => _nexusModId;
+            set
+            {
+                if (_nexusModId != value)
+                {
+                    _nexusModId = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private string? _modPageUrl;
+        public string? ModPageUrl
+        {
+            get => _modPageUrl;
+            set
+            {
+                if (_modPageUrl != value)
+                {
+                    _modPageUrl = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasModPageUrl));
+                    OnPropertyChanged(nameof(ModLinkTooltip));   
+                }
+            }
+        }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasModPageUrl => !string.IsNullOrWhiteSpace(ModPageUrl);
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string ModLinkTooltip => HasModPageUrl
+            ? $"Open Mod Page: {ModPageUrl}"
+            : "Set or paste Nexus / Online Mod URL";
+        private string? _installedVersion;
+        public string? InstalledVersion
+        {
+            get => _installedVersion;
+            set
+            {
+                if (_installedVersion != value)
+                {
+                    _installedVersion = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasUpdateAvailable));
+                    OnPropertyChanged(nameof(UpdateBadgeText));
+                    OnPropertyChanged(nameof(UpdateTooltip));
+
+                }
+            }
+        }
+
+        private string? _latestVersion;
+        public string? LatestVersion
+        {
+            get => _latestVersion;
+            set
+            {
+                if (_latestVersion != value)
+                {
+                    _latestVersion = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasUpdateAvailable));
+                    OnPropertyChanged(nameof(UpdateBadgeText));
+                    OnPropertyChanged(nameof(UpdateTooltip));
+
+                }
+            }
+        }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasUpdateAvailable =>
+            !string.IsNullOrWhiteSpace(InstalledVersion) &&
+            !string.IsNullOrWhiteSpace(LatestVersion) &&
+            !string.Equals(InstalledVersion.Trim(), LatestVersion.Trim(), StringComparison.OrdinalIgnoreCase);
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string UpdateBadgeText => HasUpdateAvailable
+            ? $"⬆ {LatestVersion}"
+            : string.Empty;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string UpdateTooltip => HasUpdateAvailable
+            ? $"Update available on Nexus! Installed: {InstalledVersion} → Latest: {LatestVersion}"
+            : string.Empty;
 
         public bool IsSeparator => ItemKind == ModItemKind.Separator;
 

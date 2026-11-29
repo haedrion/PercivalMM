@@ -57,6 +57,9 @@ namespace PercivalMM.Core.Services
         public string ModuleName { get; set; } = string.Empty;
         public string ExtractedRootDir { get; set; } = string.Empty;
         public string FomodRootDir { get; set; } = string.Empty;
+        public string? ModVersion { get; set; }
+        public string? ModWebsite { get; set; }
+        public int? NexusModId { get; set; }
         public List<FomodFileMapping> RequiredFiles { get; } = new();
         public List<FomodInstallStep> Steps { get; } = new();
         public List<FomodConditionalPattern> ConditionalPatterns { get; } = new();
@@ -112,9 +115,22 @@ namespace PercivalMM.Core.Services
                 try
                 {
                     var infoDoc = XDocument.Load(infoXmlPath);
-                    string? infoName = infoDoc.Root?.Element("Name")?.Value?.Trim();
+                    var infoRoot = infoDoc.Root;
+                    string? infoName = infoRoot?.Element("Name")?.Value?.Trim();
                     if (!string.IsNullOrEmpty(infoName) && string.IsNullOrWhiteSpace(root.Element("moduleName")?.Value))
                         config.ModuleName = infoName;
+
+                    string? infoVer = infoRoot?.Element("Version")?.Value?.Trim();
+                    if (!string.IsNullOrEmpty(infoVer))
+                        config.ModVersion = infoVer;
+
+                    string? infoWeb = infoRoot?.Element("Website")?.Value?.Trim();
+                    if (!string.IsNullOrEmpty(infoWeb))
+                        config.ModWebsite = infoWeb;
+
+                    string? infoId = infoRoot?.Element("Id")?.Value?.Trim();
+                    if (!string.IsNullOrEmpty(infoId) && int.TryParse(infoId, out int parsedInfoId) && parsedInfoId > 0)
+                        config.NexusModId = parsedInfoId;
                 }
                 catch { }
             }

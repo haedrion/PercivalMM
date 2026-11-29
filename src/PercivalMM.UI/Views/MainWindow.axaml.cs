@@ -153,12 +153,11 @@ public partial class MainWindow : Window
         }
     }
 
-
     private void OnModContextMenuOpening(object? sender, CancelEventArgs e)
     {
         if (sender is ContextMenu menu && menu.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
         {
-            BuildSendToSectionMenu(menu, mod, vm);
+            BuildModContextMenu(menu, mod, vm, includeLinkActions: true);
         }
     }
 
@@ -167,14 +166,45 @@ public partial class MainWindow : Window
         if (sender is Button btn && btn.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
         {
             var menu = new ContextMenu();
-            BuildSendToSectionMenu(menu, mod, vm);
+            BuildModContextMenu(menu, mod, vm, includeLinkActions: false);
             menu.Open(btn);
         }
     }
+    private void OnModLinkButtonClicked(object? sender, RoutedEventArgs e)
+{
+    if (sender is Button btn && btn.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
+    {
+        if (mod.HasModPageUrl)
+            vm.OpenModPageCommand.Execute(mod);
+    }
+}
 
-    private static void BuildSendToSectionMenu(ContextMenu menu, InstalledModItem mod, MainWindowViewModel vm)
+    private void BuildModContextMenu(ContextMenu menu, InstalledModItem mod, MainWindowViewModel vm, bool includeLinkActions)
     {
         menu.Items.Clear();
+
+        if (includeLinkActions)
+        {
+            var openUrlItem = new MenuItem
+            {
+                Header = mod.HasModPageUrl
+                    ? $"🌐 Open Mod Page ({mod.ModPageUrl})"
+                    : "🌐 Open Mod Page (No URL set)",
+                IsEnabled = mod.HasModPageUrl,
+                Foreground = Brush.Parse("#38bdf8")
+            };
+            openUrlItem.Click += (_, _) => vm.OpenModPageCommand.Execute(mod);
+            menu.Items.Add(openUrlItem);
+
+            var editUrlItem = new MenuItem
+            {
+                Header = "🔗 Set / Edit Mod URL or Nexus ID..."
+            };
+            editUrlItem.Click += async (_, _) => await PromptEditModUrlAsync(mod, vm);
+            menu.Items.Add(editUrlItem);
+
+            menu.Items.Add(new Separator());
+        }
 
         var header = new MenuItem { Header = $"📂 Send '{mod.Name}' to...", IsEnabled = false };
         menu.Items.Add(header);
@@ -210,6 +240,94 @@ public partial class MainWindow : Window
         bottomItem.Click += (_, _) => vm.SendModToEdge(mod, toTop: false);
         menu.Items.Add(bottomItem);
     }
+
+    private async Task PromptEditModUrlAsync(InstalledModItem mod, MainWindowViewModel vm)
+    {
+        var inputBox = new TextBox
+        {
+            Text = mod.ModPageUrl ?? string.Empty,
+            Watermark = "Paste URL (https://...) or Nexus Mod ID (e.g. 1137)...",
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#f5f5f6"),
+            Padding = new Thickness(8, 6)
+        };
+
+        var saveBtn = new Button
+        {
+            Content = "💾 Save Link",
+            Background = Brush.Parse("#E54E00"),
+            Foreground = Brushes.White,
+            FontWeight = Avalonia.Media.FontWeight.Bold,
+            Padding = new Thickness(12, 6)
+        };
+
+        var clearBtn = new Button
+        {
+            Content = "Clear",
+            Background = Brush.Parse("#27272a"),
+            Foreground = Brush.Parse("#fca5a5"),
+            Padding = new Thickness(10, 6)
+        };
+
+        var cancelBtn = new Button
+        {
+            Content = "Cancel",
+            Background = Brush.Parse("#27272a"),
+            Foreground = Brush.Parse("#e4e4e7"),
+            Padding = new Thickness(10, 6)
+        };
+
+        var dialog = new Window
+        {
+            Title = $"Mod Page Link — {mod.Name}",
+            Width = 480,
+            Height = 165,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false,
+            Background = Brush.Parse("#1e1e24"),
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16),
+                Spacing = 10,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"Enter a Nexus URL, external URL, or Nexus Mod ID for '{mod.Name}':",
+                        Foreground = Brush.Parse("#e4e4e7"),
+                        FontSize = 12,
+                        TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
+                    },
+                    inputBox,
+                    new StackPanel
+                    {
+                        Orientation = Avalonia.Layout.Orientation.Horizontal,
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { clearBtn, cancelBtn, saveBtn }
+                    }
+                }
+            }
+        };
+
+        saveBtn.Click += (_, _) =>
+        {
+            vm.SetModPageUrl(mod, inputBox.Text);
+            dialog.Close();
+        };
+
+        clearBtn.Click += (_, _) =>
+        {
+            vm.SetModPageUrl(mod, string.Empty);
+            dialog.Close();
+        };
+
+        cancelBtn.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(this);
+    }
+
     private async void OnAddCustomProtonToolClicked(object? sender, RoutedEventArgs e)
     {
         var topLevel = TopLevel.GetTopLevel(this);

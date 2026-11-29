@@ -111,12 +111,29 @@ namespace PercivalMM.Core.Services
 
                     ModTier tier = hasCodeOrEsp ? ModTier.Core : ModTier.Assets;
 
+                                        var dlMeta = NxmHandlerService.TryReadDownloadMeta(archivePath);
+                    var (archiveId, archiveUrl) = ModContainerService.TryExtractNexusLink(
+                        Path.GetFileName(archivePath), gameName);
+                    int? resolvedFomodId = dlMeta?.ModId ?? fomodConfig.NexusModId ?? archiveId;
+                    string? resolvedFomodUrl = !string.IsNullOrWhiteSpace(dlMeta?.ModPageUrl)
+                        ? dlMeta.ModPageUrl
+                        : (!string.IsNullOrWhiteSpace(fomodConfig.ModWebsite) ? fomodConfig.ModWebsite : archiveUrl);
+                    string? resolvedFomodVer = !string.IsNullOrWhiteSpace(dlMeta?.InstalledVersion)
+                        ? dlMeta.InstalledVersion
+                        : (!string.IsNullOrWhiteSpace(fomodConfig.ModVersion)
+                            ? fomodConfig.ModVersion
+                            : ModContainerService.TryExtractModVersion(Path.GetFileName(archivePath)));
+
                     ModContainerService.SaveManifest(containerDir, new ModContainerManifest
                     {
                         DisplayName = displayName,
                         GameName = gameName,
                         Tier = tier,
-                        IsEnabled = true
+                        IsEnabled = true,
+                        NexusModId = resolvedFomodId,
+                        NexusFileId = dlMeta?.FileId,
+                        ModPageUrl = resolvedFomodUrl,
+                        InstalledVersion = resolvedFomodVer
                     });
 
                     Console.WriteLine($"🧙 [FOMOD] Installed '{displayName}' ({stagedCount} file(s), Tier: {tier}).");

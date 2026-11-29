@@ -24,4 +24,7 @@ public class ProfileModEntry
     public bool IsEnabled { get; set; } = true;
     public int Priority { get; set; }
     public bool IsSeparator { get; set; }
+    public int? NexusModId { get; set; }
+    public string? ModPageUrl { get; set; }
+
 }

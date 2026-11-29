@@ -382,8 +382,119 @@ using var resp = await http.GetAsync(validateUrl, ct);
             }
 
             log($"✅ [Nexus CDN] Download complete: {rawFileName}");
+                        try
+            {
+                string baseHost = "https://" + "www." + "nexusmods.com";
+                string modPageUrl = $"{baseHost}/{req.GameDomain}/mods/{req.ModId}";
+                string? parsedVer = ModContainerService.TryExtractModVersion(rawFileName);
+                var meta = new
+                {
+                    GameDomain = req.GameDomain,
+                    ModId = int.TryParse(req.ModId, out int mId) ? (int?)mId : null,
+                    FileId = int.TryParse(req.FileId, out int fId) ? (int?)fId : null,
+                    ModName = nexusModName,
+                    InstalledVersion = parsedVer,
+                    ModPageUrl = modPageUrl
+                };
+                File.WriteAllText(
+                    destArchivePath + ".meta.json",
+                    JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { /* Non-fatal metadata sidecar */ }
             return destArchivePath;
         }
-      
+              public record DownloadMetaRecord(
+            string? GameDomain,
+            int? ModId,
+            int? FileId,
+            string? ModName,
+            string? InstalledVersion,
+            string? ModPageUrl);
+
+        public static DownloadMetaRecord? TryReadDownloadMeta(string archivePath)
+        {
+            try
+            {
+                string metaPath = archivePath + ".meta.json";
+                if (!File.Exists(metaPath)) return null;
+                return JsonSerializer.Deserialize<DownloadMetaRecord>(File.ReadAllText(metaPath));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static (int? ModId, string? Url, string? Version) TryLookupFromDownloadsCache(
+            string displayName,
+            string gameNameOrAppId)
+        {
+            try
+            {
+                if (!Directory.Exists(DownloadsCacheDir) || string.IsNullOrWhiteSpace(displayName))
+                    return (null, null, null);
+
+                string? targetSlug = ModContainerService.GetNexusGameSlug(gameNameOrAppId);
+                string cleanTarget = NormalizeForMatch(displayName);
+                if (cleanTarget.Length < 4) return (null, null, null);
+
+                foreach (string file in Directory.EnumerateFiles(DownloadsCacheDir))
+                {
+                    if (file.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string fileName = Path.GetFileNameWithoutExtension(file);
+                    string cleanFile = NormalizeForMatch(fileName);
+
+                    var meta = TryReadDownloadMeta(file);
+                    if (meta != null && !string.IsNullOrWhiteSpace(targetSlug) &&
+                        !string.IsNullOrWhiteSpace(meta.GameDomain) &&
+                        !meta.GameDomain.Equals(targetSlug, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string cleanMetaName = !string.IsNullOrWhiteSpace(meta?.ModName)
+                        ? NormalizeForMatch(meta.ModName)
+                        : string.Empty;
+
+                    bool isMatch =
+                        cleanFile.Contains(cleanTarget, StringComparison.Ordinal) ||
+                        (!string.IsNullOrEmpty(cleanMetaName) &&
+                         (cleanMetaName.Contains(cleanTarget, StringComparison.Ordinal) ||
+                          cleanTarget.Contains(cleanMetaName, StringComparison.Ordinal)));
+
+                    if (!isMatch) continue;
+
+                    if (meta != null && (meta.ModId.HasValue || !string.IsNullOrWhiteSpace(meta.ModPageUrl)))
+                    {
+                        string baseHost = "https://" + "www." + "nexusmods.com";
+                        string? url = !string.IsNullOrWhiteSpace(meta.ModPageUrl)
+                            ? meta.ModPageUrl
+                            : (meta.ModId.HasValue && !string.IsNullOrWhiteSpace(targetSlug)
+                                ? $"{baseHost}/{targetSlug}/mods/{meta.ModId.Value}"
+                                : null);
+                        return (meta.ModId, url, meta.InstalledVersion);
+                    }
+
+                    var (parsedId, parsedUrl) = ModContainerService.TryExtractNexusLink(file, gameNameOrAppId);
+                    if (parsedId.HasValue || !string.IsNullOrWhiteSpace(parsedUrl))
+                    {
+                        string? parsedVer = ModContainerService.TryExtractModVersion(file);
+                        return (parsedId, parsedUrl, parsedVer);
+                    }
+                }
+            }
+            catch { }
+
+            return (null, null, null);
+        }
+
+        private static string NormalizeForMatch(string input)
+        {
+            var chars = input.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray();
+            return new string(chars);
+        }
+
     }
 }

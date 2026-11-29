@@ -21,6 +21,10 @@ namespace PercivalMM.Core.Services
         public bool DeployToGameRoot { get; set; }
         public bool RequiresD3d11Override { get; set; }
         public bool RequiresDxgiOverride { get; set; }
+        public int? NexusModId { get; set; }
+        public string? ModPageUrl { get; set; }
+        public int? NexusFileId { get; set; }
+        public string? InstalledVersion { get; set; }
         public List<string> DeployedSymlinks { get; set; } = new();
     }
 
@@ -66,16 +70,45 @@ namespace PercivalMM.Core.Services
 
             try
             {
-                return JsonSerializer.Deserialize<ModContainerManifest>(File.ReadAllText(path));
+                                var manifest = JsonSerializer.Deserialize<ModContainerManifest>(File.ReadAllText(path));
+                string brokenPrefix = "nexusmods" + ".com";
+                string fixedPrefix = brokenPrefix + "/";
+                if (manifest?.ModPageUrl != null &&
+                    manifest.ModPageUrl.Contains(brokenPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !manifest.ModPageUrl.Contains(fixedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    manifest.ModPageUrl = manifest.ModPageUrl.Replace(
+                        brokenPrefix, fixedPrefix, StringComparison.OrdinalIgnoreCase);
+                }
+                return manifest;
+
             }
             catch
             {
                 return null;
             }
         }
-
+        
         public static void SaveManifest(string containerDir, ModContainerManifest manifest)
         {
+            if (string.IsNullOrWhiteSpace(manifest.ModPageUrl))
+            {
+                string candidate = !string.IsNullOrWhiteSpace(manifest.DisplayName)
+                    ? manifest.DisplayName
+                    : Path.GetFileName(containerDir);
+                var (detectedId, detectedUrl) = TryExtractNexusLink(candidate, manifest.GameName);
+                if (detectedId.HasValue) manifest.NexusModId ??= detectedId;
+                if (!string.IsNullOrWhiteSpace(detectedUrl)) manifest.ModPageUrl = detectedUrl;
+                            if (string.IsNullOrWhiteSpace(manifest.InstalledVersion))
+            {
+                string verCandidate = !string.IsNullOrWhiteSpace(manifest.DisplayName)
+                    ? manifest.DisplayName
+                    : Path.GetFileName(containerDir);
+                manifest.InstalledVersion = TryExtractModVersion(verCandidate);
+            }
+
+            }
+
             Directory.CreateDirectory(containerDir);
             string path = Path.Combine(containerDir, ManifestFileName);
             File.WriteAllText(path, JsonSerializer.Serialize(manifest, JsonOpts));
@@ -352,6 +385,90 @@ namespace PercivalMM.Core.Services
             }
 
             return Path.Combine(current, parts[^1]);
+        }
+
+        public static string? GetNexusGameSlug(string? gameNameOrAppId)
+        {
+            if (string.IsNullOrWhiteSpace(gameNameOrAppId)) return null;
+            string key = gameNameOrAppId.Trim().ToLowerInvariant();
+            if (key.Contains("skyrim") || key == "489830") return "skyrimspecialedition";
+            if (key.Contains("witcher") || key == "292030") return "witcher3";
+            if (key.Contains("valheim") || key == "892970") return "valheim";
+            if (key.Contains("no man") || key == "275850") return "nomanssky";
+            if (key.Contains("divinity") || key == "435150") return "divinityoriginalsin2definitiveedition";
+            if (key.Contains("expedition") || key == "1903340") return "clairobscurexpedition33";
+            if (key.Contains("cyberpunk") || key == "1091500") return "cyberpunk2077";
+            return null;
+        }
+
+        public static (int? modId, string? url) TryExtractNexusLink(string? rawNameOrArchive, string? gameNameOrAppId)
+        {
+            if (string.IsNullOrWhiteSpace(rawNameOrArchive))
+                return (null, null);
+
+            string baseName = Path.GetFileNameWithoutExtension(rawNameOrArchive);
+            // Match standard Nexus archive pattern (hyphenated OR space-separated):
+            // e.g. "Title-41863-3-0f-1612286321" OR "Title 266 4.3.9c 2026-08-22T..."
+            // Strip trailing ISO timestamp (e.g. "2026-08-22T...") before matching Mod ID
+            string strippedName = System.Text.RegularExpressions.Regex.Replace(
+                baseName,
+                @"\s*20\d{2}-\d{2}-\d{2}[T_ -].*$",
+                string.Empty);
+
+            var match = System.Text.RegularExpressions.Regex.Match(
+                strippedName,
+                @"(?:-| )(\d{2,8})(?:-| )(?=[0-9])");
+
+            if (match.Success && int.TryParse(match.Groups[1].Value, out int parsedId) && parsedId > 0)
+            {
+                string? slug = GetNexusGameSlug(gameNameOrAppId);
+                                string baseHost = "https://" + "www.nexusmods" + ".com";
+                string url = !string.IsNullOrEmpty(slug)
+                    ? $"{baseHost}/{slug}/mods/{parsedId}"
+                    : $"{baseHost}/mods/{parsedId}";
+                return (parsedId, url);
+            }
+
+            return (null, null);
+        }
+                public static string? TryExtractModVersion(string? rawNameOrArchive)
+        {
+            if (string.IsNullOrWhiteSpace(rawNameOrArchive))
+                return null;
+
+            string baseName = Path.GetFileNameWithoutExtension(rawNameOrArchive);
+
+            // 1. Standard Nexus archive pattern: <Title>-<ModId>-<VersionTokens>-<Timestamp>
+            var nexusMatch = System.Text.RegularExpressions.Regex.Match(
+                baseName,
+                @"-\d{1,8}-([0-9]+(?:-[0-9a-zA-Z]+)*)-\d{9,11}$");
+            if (nexusMatch.Success)
+            {
+                return nexusMatch.Groups[1].Value.Replace('-', '.');
+            }
+
+            // 2. Standalone version token like "v1.4" or "1.4.2" in display name
+            var verMatch = System.Text.RegularExpressions.Regex.Match(
+                baseName,
+                @"(?:^|[\s_\-])v?(\d+\.\d+(?:\.\d+)?[a-zA-Z]?)(?:$|[\s_\-])",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (verMatch.Success)
+            {
+                return verMatch.Groups[1].Value;
+            }
+
+            return null;
+        }
+
+        public static void UpdateContainerModLink(string? containerDir, int? nexusModId, string? modPageUrl)
+        {
+            if (string.IsNullOrWhiteSpace(containerDir) || !Directory.Exists(containerDir))
+                return;
+
+            var manifest = LoadManifest(containerDir) ?? new ModContainerManifest();
+            manifest.NexusModId = nexusModId;
+            manifest.ModPageUrl = string.IsNullOrWhiteSpace(modPageUrl) ? null : modPageUrl.Trim();
+            SaveManifest(containerDir, manifest);
         }
 
         public static void DeleteContainer(string gameInstallPath, InstalledModItem mod, string? gameSteamAppId = null)

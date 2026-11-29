@@ -144,7 +144,16 @@ namespace PercivalMM.UI.ViewModels
         public ICommand CycleSeparatorLevelCommand { get; }
         public ICommand ToggleSeparatorEditCommand { get; }
         public ICommand SaveSeparatorStyleCommand { get; }
-       
+        public ICommand OpenModPageCommand { get; }
+        public ICommand CheckUpdatesCommand { get; }
+
+        private bool _isCheckingUpdates;
+        public bool IsCheckingUpdates
+        {
+            get => _isCheckingUpdates;
+            set { _isCheckingUpdates = value; RaisePropertyChanged(); }
+        }
+
         private string _nexusApiKey = NxmHandlerService.LoadApiKey();
         public string NexusApiKey
         {
@@ -209,6 +218,8 @@ namespace PercivalMM.UI.ViewModels
             CycleSeparatorLevelCommand = new RelayCommand<InstalledModItem>(ExecuteCycleSeparatorLevel);
             ToggleSeparatorEditCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSeparatorEdit);
             SaveSeparatorStyleCommand = new RelayCommand<InstalledModItem>(SaveSeparatorStyle);
+            OpenModPageCommand = new RelayCommand<InstalledModItem>(ExecuteOpenModPage);
+            CheckUpdatesCommand = new RelayCommand(async () => await ExecuteCheckUpdatesAsync());
 
             ToggleNxmHandlerCommand = new RelayCommand(ExecuteToggleNxmHandler);
             AuthorizeNexusCommand = new RelayCommand(async () => await ExecuteAuthorizeNexusAsync());
@@ -325,7 +336,39 @@ namespace PercivalMM.UI.ViewModels
 
                     ModTier tier = DetectFolderTier(entry.Dir, manifest.Tier);
 
-                                        var item = new InstalledModItem
+                    var (autoId, autoUrl) = ModContainerService.TryExtractNexusLink(
+                        !string.IsNullOrWhiteSpace(manifest.DisplayName) ? manifest.DisplayName : Path.GetFileName(entry.Dir),
+                        SelectedGame?.GameName);
+
+                    int? resolvedModId = manifest.NexusModId ?? autoId;
+                    string? resolvedUrl = !string.IsNullOrWhiteSpace(manifest.ModPageUrl)
+                        ? manifest.ModPageUrl
+                        : autoUrl;
+
+                    if (entry.Manifest != null &&
+                        string.IsNullOrWhiteSpace(entry.Manifest.ModPageUrl) &&
+                        !string.IsNullOrWhiteSpace(resolvedUrl))
+                    {
+                        ModContainerService.UpdateContainerModLink(entry.Dir, resolvedModId, resolvedUrl);
+                    }
+                    if (string.IsNullOrWhiteSpace(resolvedUrl) && manifest.ItemKind != ModItemKind.Separator)
+                    {
+                        var (cacheId, cacheUrl, cacheVer) = NxmHandlerService.TryLookupFromDownloadsCache(
+                            !string.IsNullOrWhiteSpace(manifest.DisplayName) ? manifest.DisplayName : Path.GetFileName(entry.Dir),
+                            SelectedGame.GameName);
+                        if (cacheId.HasValue || !string.IsNullOrWhiteSpace(cacheUrl))
+                        {
+                            resolvedModId ??= cacheId;
+                            resolvedUrl = cacheUrl;
+                            manifest.NexusModId = resolvedModId;
+                            manifest.ModPageUrl = resolvedUrl;
+                            if (string.IsNullOrWhiteSpace(manifest.InstalledVersion) && !string.IsNullOrWhiteSpace(cacheVer))
+                                manifest.InstalledVersion = cacheVer;
+                            ModContainerService.SaveManifest(entry.Dir, manifest);
+                        }
+                    }
+
+                    var item = new InstalledModItem
                     {
                         Name = manifest.DisplayName,
                         FolderPath = entry.Dir,
@@ -337,7 +380,14 @@ namespace PercivalMM.UI.ViewModels
                         ItemKind = manifest.ItemKind,
                         CategoryGroup = manifest.CategoryGroup,
                         AccentColorHex = string.IsNullOrWhiteSpace(manifest.AccentColorHex) ? "#E54E00" : manifest.AccentColorHex,
-                        SeparatorLevel = Math.Clamp(manifest.SeparatorLevel, 1, 4)
+                        SeparatorLevel = Math.Clamp(manifest.SeparatorLevel, 1, 4),
+                        NexusModId = resolvedModId,
+                        ModPageUrl = resolvedUrl,
+                        InstalledVersion = !string.IsNullOrWhiteSpace(manifest.InstalledVersion)
+                            ? manifest.InstalledVersion
+                            : ModContainerService.TryExtractModVersion(
+                                !string.IsNullOrWhiteSpace(manifest.DisplayName) ? manifest.DisplayName : Path.GetFileName(entry.Dir))
+
                     };
 
                     if (tier == ModTier.Assets)
@@ -1103,6 +1153,114 @@ RecalculateSectionVisibility(AssetMods);
             manifest.AccentColorHex = separator.AccentColorHex;
             manifest.SeparatorLevel = separator.SeparatorLevel;
             ModContainerService.SaveManifest(separator.StagingPath, manifest);
+        }
+                private void ExecuteOpenModPage(InstalledModItem? mod)
+        {
+            if (mod == null || mod.IsSeparator) return;
+
+            if (string.IsNullOrWhiteSpace(mod.ModPageUrl))
+            {
+                Log($"⚠️ [Mod Link] No URL saved for '{mod.Name}'. Right-click the row -> 'Set / Edit Mod URL...' to add one.");
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "xdg-open",
+                    Arguments = $"\"{mod.ModPageUrl}\"",
+                    UseShellExecute = false
+                });
+                Log($"🌐 [Mod Link] Opened: {mod.ModPageUrl}");
+            }
+            catch (Exception ex)
+            {
+                Log($"❌ [Mod Link] Failed to open URL: {ex.Message}");
+            }
+        }
+
+        public void SetModPageUrl(InstalledModItem? mod, string? rawUrlOrModId)
+        {
+            if (mod == null || mod.IsSeparator) return;
+
+            string input = rawUrlOrModId?.Trim() ?? string.Empty;
+            int? parsedId = null;
+            string? finalUrl = null;
+
+            if (!string.IsNullOrEmpty(input))
+            {
+                if (int.TryParse(input, out int numericId) && numericId > 0)
+                {
+                    parsedId = numericId;
+                    string? slug = ModContainerService.GetNexusGameSlug(SelectedGame?.GameName);
+                    finalUrl = !string.IsNullOrEmpty(slug)
+                        ? $"https://nexusmods.com{slug}/mods/{numericId}"
+                        : $"https://nexusmods.commods/{numericId}";
+                }
+                else
+                {
+                    if (!input.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                        !input.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        input = "https://" + input;
+                    }
+                    finalUrl = input;
+
+                    var idMatch = System.Text.RegularExpressions.Regex.Match(
+                        finalUrl,
+                        @"/mods/(\d+)",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (idMatch.Success && int.TryParse(idMatch.Groups[1].Value, out int urlId))
+                        parsedId = urlId;
+                }
+            }
+
+            mod.NexusModId = parsedId;
+            mod.ModPageUrl = finalUrl;
+
+            if (!string.IsNullOrEmpty(mod.StagingPath))
+            {
+                ModContainerService.UpdateContainerModLink(mod.StagingPath, parsedId, finalUrl);
+            }
+
+            AutoSaveSelectedProfile();
+            Log(string.IsNullOrEmpty(finalUrl)
+                ? $"🔗 [Mod Link] Cleared URL for '{mod.Name}'."
+                : $"🌐 [Mod Link] Saved URL for '{mod.Name}': {finalUrl}");
+        }
+                private async Task ExecuteCheckUpdatesAsync()
+        {
+            if (IsCheckingUpdates) return;
+
+            if (string.IsNullOrWhiteSpace(NexusApiKey))
+            {
+                Log("⚠️ [Update Check] Authorize Nexus Mods or enter your Personal API Key first.");
+                return;
+            }
+
+            IsCheckingUpdates = true;
+            try
+            {
+                var allMods = CoreMods.Concat(AssetMods).Where(m => !m.IsSeparator).ToList();
+                int linkedCount = allMods.Count(m => m.NexusModId.HasValue && m.NexusModId.Value > 0);
+                Log($"🔍 [Update Check] Querying Nexus Mods API for {linkedCount} linked mod(s) in {SelectedGame.GameName}...");
+
+                var (checkedCount, updatesFound, rateLimitRemaining) = await NexusUpdateService.CheckForUpdatesAsync(
+                    allMods,
+                    SelectedGame.GameName,
+                    NexusApiKey,
+                    Log);
+
+                string rlNote = rateLimitRemaining >= 0 ? $" (API quota remaining: {rateLimitRemaining})" : string.Empty;
+                Log(updatesFound > 0
+                    ? $"✅ [Update Check] Checked {checkedCount} mod(s) — {updatesFound} update(s) available! Click 🌐 on highlighted rows to open Nexus.{rlNote}"
+                    : $"✅ [Update Check] Checked {checkedCount} mod(s) — all linked mods are up to date!{rlNote}");
+            }
+            finally
+            {
+                IsCheckingUpdates = false;
+            }
         }
 
         private void ExecuteToggleSeparatorCollapse(InstalledModItem? separator)
