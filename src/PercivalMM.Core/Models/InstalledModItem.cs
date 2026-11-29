@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 namespace PercivalMM.Core.Models
 {
@@ -8,25 +10,316 @@ namespace PercivalMM.Core.Models
         Assets
     }
 
-    public class InstalledModItem
+    public class InstalledModItem : INotifyPropertyChanged
     {
-        public string Name { get; set; } = string.Empty;
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
+        private string _name = string.Empty;
+        public string Name
+        {
+            get => _name;
+            set
+            {
+                if (_name != value)
+                {
+                    _name = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         public string FolderPath { get; set; } = string.Empty;
-        public string ModType { get; set; } = "MOD"; // "MOD" or "DLC"
-        public int Priority { get; set; }
-        public bool IsEnabled { get; set; }
+        public string ModType { get; set; } = "MOD";
+        private int _priority;
+        public int Priority
+        {
+            get => _priority;
+            set
+            {
+                if (_priority != value)
+                {
+                    _priority = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+
+        private bool _isEnabled;
+        public bool IsEnabled
+        {
+            get => _isEnabled;
+            set
+            {
+                if (_isEnabled != value)
+                {
+                    _isEnabled = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         public ModTier Tier { get; set; } = ModTier.Core;
         public ModItemKind ItemKind { get; set; } = ModItemKind.StandardMod;
         public string CategoryGroup { get; set; } = "General";
         public string? StagingPath { get; set; }
+        public bool DeployToGameRoot { get; set; }
+        public bool RequiresD3d11Override { get; set; }
+        public bool RequiresDxgiOverride { get; set; }
+
         public bool IsSeparator => ItemKind == ModItemKind.Separator;
+
+        private string _accentColorHex = "#E54E00";
+        public string AccentColorHex
+        {
+            get => _accentColorHex;
+            set
+            {
+                string normalized = NormalizeHex(value);
+                if (_accentColorHex != normalized)
+                {
+                    _accentColorHex = normalized;
+                    OnPropertyChanged();
+                    NotifySeparatorStyleChanged();
+                }
+            }
+        }
+
+        private int _separatorLevel = 1;
+        public int SeparatorLevel
+        {
+            get => _separatorLevel;
+            set
+            {
+                int clamped = Math.Clamp(value, 1, 4);
+                if (_separatorLevel != clamped)
+                {
+                    _separatorLevel = clamped;
+                    OnPropertyChanged();
+                    NotifySeparatorStyleChanged();
+                }
+            }
+        }
+
+        private bool _isEditingName;
+        public bool IsEditingName
+        {
+            get => _isEditingName;
+            set
+            {
+                if (_isEditingName != value)
+                {
+                    _isEditingName = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private void NotifySeparatorStyleChanged()
+        {
+            OnPropertyChanged(nameof(SeparatorBackgroundHex));
+            OnPropertyChanged(nameof(SeparatorBorderBrushHex));
+            OnPropertyChanged(nameof(SeparatorTextColorHex));
+            OnPropertyChanged(nameof(SeparatorMargin));
+            OnPropertyChanged(nameof(TierBadgeText));
+        }
+
+        // Translucent category-colored background tint (#AARRGGBB) so each category stands out visually
+        public string SeparatorBackgroundHex
+        {
+            get
+            {
+                string rgb = AccentColorHex.Length == 7 ? AccentColorHex[1..] : "E54E00";
+                string alpha = SeparatorLevel switch
+                {
+                    1 => "28", // Strongest tint for Major category header
+                    2 => "1C", // Medium tint for Sub-section
+                    3 => "14", // Light tint for Category group
+                    _ => "0D"  // Subtle tint for Micro/Patch divider
+                };
+                return $"#{alpha}{rgb}";
+            }
+        }
+
+        public string SeparatorBorderBrushHex => AccentColorHex;
+        public string SeparatorTextColorHex => AccentColorHex;
+
+        public string SeparatorMargin => SeparatorLevel switch
+        {
+            1 => "0,6,0,4",
+            2 => "14,3,0,3",
+            3 => "28,2,0,2",
+            _ => "42,2,0,2"
+        };
+
+        public string TierBadgeText => $"L{SeparatorLevel}";
+
+        private static string NormalizeHex(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "#E54E00";
+            string s = raw.Trim();
+            if (!s.StartsWith('#')) s = "#" + s;
+            if (s.Length == 9) s = "#" + s[3..]; // strip alpha if pasted
+            if (s.Length != 7) return "#E54E00";
+            for (int i = 1; i < 7; i++)
+            {
+                char c = s[i];
+                bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex) return "#E54E00";
+            }
+            return s.ToUpperInvariant();
+        }
+
+        private bool _isCollapsed;
+        public bool IsCollapsed
+        {
+            get => _isCollapsed;
+            set
+            {
+                if (_isCollapsed != value)
+                {
+                    _isCollapsed = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(CollapseGlyph));
+                }
+            }
+        }
+
+        private bool _isVisibleInGrid = true;
+        public bool IsVisibleInGrid
+        {
+            get => _isVisibleInGrid;
+            set
+            {
+                if (_isVisibleInGrid != value)
+                {
+                    _isVisibleInGrid = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string CollapseGlyph => IsCollapsed ? "▶" : "▼";
+                private string _conflictBadgeText = string.Empty;
+        public string ConflictBadgeText
+        {
+            get => _conflictBadgeText;
+            set
+            {
+                if (_conflictBadgeText != value)
+                {
+                    _conflictBadgeText = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasConflicts));
+                }
+            }
+        }
+
+        private string _conflictBadgeColorHex = "#38BDF8";
+        public string ConflictBadgeColorHex
+        {
+            get => _conflictBadgeColorHex;
+            set
+            {
+                if (_conflictBadgeColorHex != value)
+                {
+                    _conflictBadgeColorHex = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private string _conflictTooltip = string.Empty;
+        public string ConflictTooltip
+        {
+            get => _conflictTooltip;
+            set
+            {
+                if (_conflictTooltip != value)
+                {
+                    _conflictTooltip = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+        private string _sectionColorHex = string.Empty;
+        public string SectionColorHex
+        {
+            get => _sectionColorHex;
+            set
+            {
+                string normalized = string.IsNullOrWhiteSpace(value) ? string.Empty : NormalizeHex(value);
+                if (_sectionColorHex != normalized)
+                {
+                    _sectionColorHex = normalized;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(ModRowBackgroundHex));
+                    OnPropertyChanged(nameof(ModRowLeftBorderBrushHex));
+                }
+            }
+        }
+
+        private int _sectionDepth;
+        public int SectionDepth
+        {
+            get => _sectionDepth;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 4);
+                if (_sectionDepth != clamped)
+                {
+                    _sectionDepth = clamped;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(ModRowMargin));
+                }
+            }
+        }
+
+        private bool _isAlternateRowInSection;
+        public bool IsAlternateRowInSection
+        {
+            get => _isAlternateRowInSection;
+            set
+            {
+                if (_isAlternateRowInSection != value)
+                {
+                    _isAlternateRowInSection = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(ModRowBackgroundHex));
+                }
+            }
+        }
+
+        public string ModRowBackgroundHex
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(SectionColorHex))
+                    return IsAlternateRowInSection ? "#14141a" : "#18181f";
+
+                string rgb = SectionColorHex.Length == 7 ? SectionColorHex[1..] : "18181f";
+                string alpha = IsAlternateRowInSection ? "0A" : "14";
+                return $"#{alpha}{rgb}";
+            }
+        }
+
+        public string ModRowLeftBorderBrushHex =>
+            string.IsNullOrEmpty(SectionColorHex) ? "#27272a" : SectionColorHex;
+
+        public string ModRowMargin =>
+            SectionDepth > 0 ? $"{SectionDepth * 10},0,0,4" : "0,0,0,4";
+
+        public bool HasConflicts => !string.IsNullOrEmpty(ConflictBadgeText);
+
     }
 
     public enum ModItemKind
     {
         StandardMod = 0,
         TextureAssetPack = 1,
-        Separator = 2 // Future Skyrim SE/AE categories (UI, Characters, Armor, etc.)
+        Separator = 2
     }
-
 }

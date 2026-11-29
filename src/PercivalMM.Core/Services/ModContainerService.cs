@@ -7,7 +7,7 @@ using PercivalMM.Core.Models;
 
 namespace PercivalMM.Core.Services
 {
-    public class ModContainerManifest
+        public class ModContainerManifest
     {
         public string DisplayName { get; set; } = string.Empty;
         public string GameName { get; set; } = string.Empty;
@@ -16,6 +16,11 @@ namespace PercivalMM.Core.Services
         public int Priority { get; set; } = 999;
         public ModItemKind ItemKind { get; set; } = ModItemKind.StandardMod;
         public string CategoryGroup { get; set; } = "General";
+        public string AccentColorHex { get; set; } = "#E54E00";
+        public int SeparatorLevel { get; set; } = 1; // 1 = Major (L1), 2 = Sub (L2), 3 = Category (L3), 4 = Micro (L4)
+        public bool DeployToGameRoot { get; set; }
+        public bool RequiresD3d11Override { get; set; }
+        public bool RequiresDxgiOverride { get; set; }
         public List<string> DeployedSymlinks { get; set; } = new();
     }
 
@@ -76,35 +81,38 @@ namespace PercivalMM.Core.Services
             File.WriteAllText(path, JsonSerializer.Serialize(manifest, JsonOpts));
         }
 
-        public static string SyncDeployedContainers(
+                public static string SyncDeployedContainers(
             string gameInstallPath,
             string gameSteamAppId,
             IEnumerable<InstalledModItem> allItems)
         {
+            NormalizeCaseCollisionsInGameRoot(gameInstallPath);
+
             string containersRoot = GetContainersRootDirectory(gameInstallPath);
             if (!Directory.Exists(containersRoot))
                 return "No staged mod containers yet.";
 
             var gameDef = GameRegistryService.GetByAppId(gameSteamAppId);
-            string deployRoot = gameDef?.ResolveDeploymentRoot(gameInstallPath) ?? gameInstallPath;
+            string defaultDeployRoot = gameDef?.ResolveDeploymentRoot(gameInstallPath) ?? gameInstallPath;
 
-            // 1. Remove previously tracked symlinks from every container manifest
+            // 1. Remove previously tracked symlinks from every container manifest (Data or GameRoot)
             foreach (var dir in Directory.GetDirectories(containersRoot))
             {
                 var manifest = LoadManifest(dir);
                 if (manifest == null) continue;
 
+                string prevRoot = manifest.DeployToGameRoot ? gameInstallPath : defaultDeployRoot;
                 foreach (var relLink in manifest.DeployedSymlinks)
                 {
-                    string fullLink = Path.Combine(deployRoot, relLink);
-                    RemoveSymlinkIfOwned(fullLink);
+                    RemoveSymlinkIfOwned(Path.Combine(prevRoot, relLink));
+                    RemoveSymlinkIfOwned(Path.Combine(defaultDeployRoot, relLink));
                 }
                 manifest.DeployedSymlinks.Clear();
                 SaveManifest(dir, manifest);
             }
 
-            // 2. Sweep any orphaned symlinks in known target directories (LinkTarget != null safety)
-            SweepOrphanSymlinksInGameDirs(deployRoot, gameDef);
+            // 2. Sweep any orphaned symlinks in known target directories
+            SweepOrphanSymlinksInGameDirs(defaultDeployRoot, gameDef);
 
             // 3. Deploy active containers in ascending Priority order
             var activeContainers = allItems
@@ -114,6 +122,8 @@ namespace PercivalMM.Core.Services
                 .ToList();
 
             int deployedCount = 0;
+            bool enableD3d11 = false;
+            bool enableDxgi = false;
 
             foreach (var item in activeContainers)
             {
@@ -129,11 +139,25 @@ namespace PercivalMM.Core.Services
                 manifest.IsEnabled = item.IsEnabled;
                 manifest.Priority = item.Priority;
                 manifest.Tier = item.Tier;
+                manifest.DeployToGameRoot = item.DeployToGameRoot || manifest.DeployToGameRoot;
+                manifest.RequiresD3d11Override = item.RequiresD3d11Override || manifest.RequiresD3d11Override;
+                manifest.RequiresDxgiOverride = item.RequiresDxgiOverride || manifest.RequiresDxgiOverride;
 
-                DeployContainerTree(deployRoot, containerDir, manifest.DeployedSymlinks, gameDef);
+                item.DeployToGameRoot = manifest.DeployToGameRoot;
+                item.RequiresD3d11Override = manifest.RequiresD3d11Override;
+                item.RequiresDxgiOverride = manifest.RequiresDxgiOverride;
+
+                if (manifest.RequiresD3d11Override) enableD3d11 = true;
+                if (manifest.RequiresDxgiOverride) enableDxgi = true;
+
+                string targetBaseRoot = manifest.DeployToGameRoot ? gameInstallPath : defaultDeployRoot;
+                DeployContainerTree(targetBaseRoot, containerDir, manifest.DeployedSymlinks, manifest.DeployToGameRoot ? null : gameDef);
                 SaveManifest(containerDir, manifest);
                 deployedCount++;
             }
+
+            // 4. Sync Proton prefix DllOverrides (d3d11 / dxgi) for active ENB/ReShade containers
+            ProtonEnbService.SyncDllOverridesForGame(gameInstallPath, gameSteamAppId, enableD3d11, enableDxgi);
 
             return $"Deployed {deployedCount} active mod container(s) via symlinks.";
         }
@@ -158,30 +182,33 @@ namespace PercivalMM.Core.Services
                 if (dirLinkRel != null)
                 {
                     string sourceDir = Path.Combine(containerDir, dirLinkRel);
-                    string targetLink = Path.Combine(deployRoot, dirLinkRel);
+                    string targetLink = ResolveCaseInsensitiveTargetPath(deployRoot, dirLinkRel);
+                    string actualRel = Path.GetRelativePath(deployRoot, targetLink);
 
-                    if (!trackedLinks.Any(x => x.Equals(dirLinkRel, StringComparison.OrdinalIgnoreCase)))
+                    if (!trackedLinks.Any(x => x.Equals(actualRel, StringComparison.OrdinalIgnoreCase)))
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(targetLink)!);
                         RemoveSymlinkIfOwned(targetLink);
                         if (!Directory.Exists(targetLink))
                         {
                             Directory.CreateSymbolicLink(targetLink, sourceDir);
-                            trackedLinks.Add(dirLinkRel);
+                            trackedLinks.Add(actualRel);
                         }
                     }
                 }
                 else
                 {
-                    string targetLink = Path.Combine(deployRoot, relFilePath);
-                    if (!trackedLinks.Any(x => x.Equals(relFilePath, StringComparison.OrdinalIgnoreCase)))
+                    string targetLink = ResolveCaseInsensitiveTargetPath(deployRoot, relFilePath);
+                    string actualRel = Path.GetRelativePath(deployRoot, targetLink);
+
+                    if (!trackedLinks.Any(x => x.Equals(actualRel, StringComparison.OrdinalIgnoreCase)))
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(targetLink)!);
                         RemoveSymlinkIfOwned(targetLink);
                         if (!File.Exists(targetLink))
                         {
                             File.CreateSymbolicLink(targetLink, file);
-                            trackedLinks.Add(relFilePath);
+                            trackedLinks.Add(actualRel);
                         }
                     }
                 }
@@ -241,6 +268,90 @@ namespace PercivalMM.Core.Services
             {
                 fileInfo.Delete();
             }
+        }
+        public static void NormalizeCaseCollisionsInGameRoot(string gameInstallPath)
+        {
+            if (!Directory.Exists(gameInstallPath)) return;
+
+            string upperData = Path.Combine(gameInstallPath, "Data");
+            string lowerData = Path.Combine(gameInstallPath, "data");
+
+            if (Directory.Exists(upperData) && Directory.Exists(lowerData))
+            {
+                MergeDirectoryCaseInsensitive(lowerData, upperData);
+            }
+
+            if (Directory.Exists(upperData))
+            {
+                string[] canonicalFolders = { "Meshes", "Textures", "Scripts", "SKSE", "Source", "CalienteTools", "Interface", "Strings", "Sound", "Music", "Seq" };
+                foreach (var canonical in canonicalFolders)
+                {
+                    string canonicalPath = Path.Combine(upperData, canonical);
+                    var duplicates = Directory.GetDirectories(upperData)
+                        .Where(d => Path.GetFileName(d).Equals(canonical, StringComparison.OrdinalIgnoreCase)
+                                 && !Path.GetFileName(d).Equals(canonical, StringComparison.Ordinal))
+                        .ToList();
+
+                    foreach (var dup in duplicates)
+                    {
+                        MergeDirectoryCaseInsensitive(dup, canonicalPath);
+                    }
+                }
+            }
+        }
+
+        private static void MergeDirectoryCaseInsensitive(string sourceDir, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+
+            foreach (var file in Directory.GetFiles(sourceDir))
+            {
+                string destFile = Path.Combine(targetDir, Path.GetFileName(file));
+                if (!File.Exists(destFile) && new FileInfo(destFile).LinkTarget == null)
+                {
+                    File.Move(file, destFile);
+                }
+                else
+                {
+                    File.Delete(file);
+                }
+            }
+
+            foreach (var subDir in Directory.GetDirectories(sourceDir))
+            {
+                string subName = Path.GetFileName(subDir);
+                string? existingMatch = Directory.GetDirectories(targetDir)
+                    .FirstOrDefault(d => Path.GetFileName(d).Equals(subName, StringComparison.OrdinalIgnoreCase));
+
+                string destSub = existingMatch ?? Path.Combine(targetDir, subName);
+                MergeDirectoryCaseInsensitive(subDir, destSub);
+            }
+
+            if (Directory.Exists(sourceDir) && !Directory.EnumerateFileSystemEntries(sourceDir).Any())
+                Directory.Delete(sourceDir, false);
+        }
+
+        private static string ResolveCaseInsensitiveTargetPath(string baseRoot, string relativePath)
+        {
+            string[] parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string current = baseRoot;
+
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                string segment = parts[i];
+                if (Directory.Exists(current))
+                {
+                    string? existing = Directory.GetDirectories(current)
+                        .FirstOrDefault(d => Path.GetFileName(d).Equals(segment, StringComparison.OrdinalIgnoreCase));
+                    current = existing ?? Path.Combine(current, segment);
+                }
+                else
+                {
+                    current = Path.Combine(current, segment);
+                }
+            }
+
+            return Path.Combine(current, parts[^1]);
         }
 
         public static void DeleteContainer(string gameInstallPath, InstalledModItem mod, string? gameSteamAppId = null)

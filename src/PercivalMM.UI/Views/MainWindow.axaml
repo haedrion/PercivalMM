@@ -235,10 +235,88 @@
             </Grid>
             <!-- RIGHT SYSTEM RADAR & INSTALLED MOD GRID VIEWER -->
             <Border Grid.Column="1" Background="#111115" CornerRadius="8" Padding="20">
-                <Grid RowDefinitions="Auto, Auto, *, 12, *">  
-                    <TextBlock Grid.Row="0" Text="📡 Core Storage Detection Radar &amp; Mod Load Order" FontSize="16" FontWeight="SemiBold" Foreground="#f5f5f6" Margin="0,0,0,10"/> 
-                    
-                    <Border Grid.Row="1" Background="#1a1a22" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,0,0,12">
+                <Grid RowDefinitions="Auto, Auto, Auto, 2.3*, 10, 1*">  
+                                        <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="0,0,0,10">
+                        <TextBlock Grid.Column="0"
+                                   Text="📡 Core Radar &amp; Mod Load Order"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   Foreground="#f5f5f6"
+                                   VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <Button Content="+ Section"
+                                    Command="{Binding AddCoreSeparatorCommand}"
+                                    Background="#27272a"
+                                    BorderBrush="#3f3f46"
+                                    BorderThickness="1"
+                                    Foreground="#f5f5f6"
+                                    FontSize="11"
+                                    FontWeight="SemiBold"
+                                    Padding="8,4"
+                                    ToolTip.Tip="Create a new section divider (type a name in the top-left box first, or leave blank to auto-number)"/>
+                            <Button Content="📑 Section Templates"
+                                    Command="{Binding AddBethesdaSectionsCommand}"
+                                    Background="#27272a"
+                                    BorderBrush="#E54E00"
+                                    BorderThickness="1"
+                                    Foreground="#fb923c"
+                                    FontSize="11"
+                                    FontWeight="SemiBold"
+                                    Padding="8,4"
+                                    ToolTip.Tip="Populate starter Bethesda load-order section dividers"/>
+                        </StackPanel>
+                    </Grid>
+                    <!-- PROTON EXTERNAL MOD TOOLS BAR (FNIS, BodySlide, Creation Kit, LOOT, SSEEdit) -->
+                    <Border Grid.Row="1"
+                            Background="#14141a"
+                            BorderBrush="#27272a"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="8,5"
+                            Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="Auto, *, Auto, Auto">
+                            <TextBlock Grid.Column="0"
+                                       Text="🛠️ Proton Tools:"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#a1a1aa"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"/>
+                            <ComboBox Grid.Column="1"
+                                      ItemsSource="{Binding DetectedProtonTools}"
+                                      SelectedItem="{Binding SelectedProtonTool}"
+                                      PlaceholderText="No external .exe tools detected yet (install FNIS/BodySlide/CK/LOOT or click + .exe)"
+                                      Background="#18181f"
+                                      BorderBrush="#3f3f46"
+                                      Foreground="#f5f5f6"
+                                      FontSize="11.5"
+                                      HorizontalAlignment="Stretch"
+                                      Margin="0,0,6,0"/>
+                            <Button Grid.Column="2"
+                                    Content="▶ Run Tool"
+                                    Command="{Binding RunSelectedProtonToolCommand}"
+                                    IsEnabled="{Binding !IsRunningProtonTool}"
+                                    Background="#E54E00"
+                                    Foreground="White"
+                                    FontSize="11"
+                                    FontWeight="Bold"
+                                    Padding="10,4"
+                                    Margin="0,0,4,0"/>
+                            <Button Grid.Column="3"
+                                    Content="+ .exe"
+                                    Click="OnAddCustomProtonToolClicked"
+                                    ToolTip.Tip="Register a custom Windows .exe modding tool (LOOT, SSEEdit, xLODGen, Nemesis, etc.)"
+                                    Background="#27272a"
+                                    BorderBrush="#3f3f46"
+                                    BorderThickness="1"
+                                    Foreground="#e4e4e7"
+                                    FontSize="11"
+                                    FontWeight="SemiBold"
+                                    Padding="8,4"/>
+                        </Grid>
+                    </Border>
+ 
+                    <Border Grid.Row="2" Background="#1a1a22" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,0,0,12">
                         <StackPanel Spacing="3">
                             <TextBlock Text="Detected Target Path Layout:" FontSize="11" Foreground="#71717a"/>
                             <TextBlock Text="{Binding DiscoveredGamePathText}" FontSize="13" FontWeight="Medium" Foreground="#a7f3d0" TextWrapping="Wrap"/>
@@ -246,7 +324,7 @@
                     </Border>
 
                     <!-- INSTALLED MOD GRID TABLE -->
-                    <Border Grid.Row="2" Background="#09090b" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="6" Padding="8">
+                    <Border Grid.Row="3" Background="#09090b" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="6" Padding="8">
                         <Grid RowDefinitions="Auto, *">
                             <!-- Table Column Headers -->
                             <Grid Grid.Row="0" ColumnDefinitions="65, 60, *, 90, 45" Margin="8,4,8,8">
@@ -262,8 +340,196 @@
                                 <ItemsControl ItemsSource="{Binding CoreMods}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="models:InstalledModItem">
-                                            <Border Background="#18181f" CornerRadius="4" Padding="8,6" Margin="0,0,0,4">
-                                                <Grid ColumnDefinitions="65, 60, *, 90, 45">
+                                        <StackPanel IsVisible="{Binding IsVisibleInGrid}">
+<!-- COLLAPSIBLE SECTION SEPARATOR BANNER -->
+<Border IsVisible="{Binding IsSeparator}"
+        DragDrop.AllowDrop="True"
+        PointerPressed="OnModRowPointerPressed"
+        PointerMoved="OnModRowPointerMoved"
+        Background="{Binding SeparatorBackgroundHex}"
+        BorderBrush="{Binding SeparatorBorderBrushHex}"
+        BorderThickness="3,0,0,1"
+        CornerRadius="4"
+        Padding="8,5"
+        Margin="{Binding SeparatorMargin}">
+
+    <Grid ColumnDefinitions="Auto, Auto, *, Auto, Auto, Auto, 90, 45">
+        <!-- Fold/Unfold Arrow -->
+        <Button Grid.Column="0"
+                Content="{Binding CollapseGlyph}"
+                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleSeparatorCollapseCommand}"
+                CommandParameter="{Binding}"
+                Background="Transparent"
+                Foreground="{Binding SeparatorTextColorHex}"
+                FontWeight="Bold"
+                Padding="4,0"
+                Margin="0,0,4,0"/>
+
+        <!-- Multi-Tier Level Cycle Button (L1 -> L2 -> L3 -> L4) -->
+        <Button Grid.Column="1"
+                Content="{Binding TierBadgeText}"
+                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CycleSeparatorLevelCommand}"
+                CommandParameter="{Binding}"
+                ToolTip.Tip="Cycle section depth (L1 Major -> L2 Sub -> L3 Group -> L4 Micro)"
+                Background="#18181f"
+                BorderBrush="{Binding SeparatorBorderBrushHex}"
+                BorderThickness="1"
+                Foreground="{Binding SeparatorTextColorHex}"
+                FontSize="9.5"
+                FontWeight="Bold"
+                Padding="5,1"
+                Margin="0,0,6,0"
+                VerticalAlignment="Center"/>
+
+        <!-- Display Title OR Inline Rename TextBox -->
+        <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,6,0">
+            <TextBlock IsVisible="{Binding !IsEditingName}"
+                       Text="{Binding Name}"
+                       Foreground="{Binding SeparatorTextColorHex}"
+                       FontWeight="Bold"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"/>
+            <TextBox IsVisible="{Binding IsEditingName}"
+                     Text="{Binding Name}"
+                     Background="#09090b"
+                     BorderBrush="{Binding SeparatorBorderBrushHex}"
+                     Foreground="#f5f5f6"
+                     FontSize="11.5"
+                     FontWeight="Bold"
+                     Padding="6,2"/>
+        </Grid>
+
+        <!-- Inline Rename Toggle Button -->
+        <Button Grid.Column="3"
+                Content="✏️"
+                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleSeparatorEditCommand}"
+                CommandParameter="{Binding}"
+                ToolTip.Tip="Rename section (click again to save)"
+                Background="#2a2a35"
+                Foreground="#e4e4e7"
+                FontSize="10"
+                Padding="5,2"
+                Margin="0,0,4,0"/>
+
+        <!-- Category Color Swatch & Custom Hex Flyout Picker -->
+        <Button Grid.Column="4"
+                Content="🎨"
+                ToolTip.Tip="Pick category color or enter custom hex"
+                Background="#2a2a35"
+                BorderBrush="{Binding SeparatorBorderBrushHex}"
+                BorderThickness="1"
+                Foreground="#e4e4e7"
+                FontSize="10"
+                Padding="5,2"
+                Margin="0,0,4,0">
+            <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                    <Border Background="#18181f" BorderBrush="#3f3f46" BorderThickness="1" CornerRadius="6" Padding="10" Width="232">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Category Accent Color" FontSize="11" FontWeight="Bold" Foreground="#f5f5f6"/>
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Background="#E54E00" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#E54E00"/>
+                                <Button Background="#F59E0B" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#F59E0B"/>
+                                <Button Background="#EAB308" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#EAB308"/>
+                                <Button Background="#DC2626" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#DC2626"/>
+                                <Button Background="#F43F5E" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#F43F5E"/>
+                                <Button Background="#D946EF" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#D946EF"/>
+                                <Button Background="#A855F7" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#A855F7"/>
+                                <Button Background="#6366F1" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#6366F1"/>
+                                <Button Background="#38BDF8" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#38BDF8"/>
+                                <Button Background="#06B6D4" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#06B6D4"/>
+                                <Button Background="#14B8A6" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#14B8A6"/>
+                                <Button Background="#16A34A" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#16A34A"/>
+                                <Button Background="#84CC16" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#84CC16"/>
+                                <Button Background="#94A3B8" Width="24" Height="24" Margin="2" CornerRadius="4" Click="OnSwatchClicked" Tag="#94A3B8"/>
+                            </WrapPanel>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Custom Hex (e.g. #E54E00):" FontSize="10.5" Foreground="#a1a1aa"/>
+                                <Grid ColumnDefinitions="*, Auto">
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding AccentColorHex}"
+                                             Background="#09090b"
+                                             BorderBrush="#3f3f46"
+                                             Foreground="#f5f5f6"
+                                             FontSize="11"
+                                             Padding="6,3"/>
+                                    <Button Grid.Column="1"
+                                            Content="Save"
+                                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).SaveSeparatorStyleCommand}"
+                                            CommandParameter="{Binding}"
+                                            Background="#E54E00"
+                                            Foreground="White"
+                                            FontSize="10.5"
+                                            FontWeight="Bold"
+                                            Padding="8,3"
+                                            Margin="4,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
+
+        <!-- Bulk Toggle Section Mods -->
+        <Button Grid.Column="5"
+                Content="Toggle"
+                ToolTip.Tip="Enable/Disable all mods under this section"
+                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleSectionModsCommand}"
+                CommandParameter="{Binding}"
+                Background="#2a2a35"
+                Foreground="#e4e4e7"
+                FontSize="10"
+                Padding="6,2"
+                Margin="0,0,6,0"/>
+
+        <!-- Move Up / Down -->
+        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+            <Button Content="▲"
+                    Padding="6,2"
+                    FontSize="10"
+                    Background="#2a2a35"
+                    Foreground="#e4e4e7"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).MoveModUpCommand}"
+                    CommandParameter="{Binding}"/>
+            <Button Content="▼"
+                    Padding="6,2"
+                    FontSize="10"
+                    Background="#2a2a35"
+                    Foreground="#e4e4e7"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).MoveModDownCommand}"
+                    CommandParameter="{Binding}"/>
+        </StackPanel>
+
+        <!-- Delete -->
+        <Button Grid.Column="7"
+                Content="🗑️"
+                Padding="6,2"
+                FontSize="11"
+                Background="#3f1d24"
+                Foreground="#fca5a5"
+                HorizontalAlignment="Center"
+                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DeleteModCommand}"
+                CommandParameter="{Binding}"/>
+    </Grid>
+</Border>
+
+                                                <Border IsVisible="{Binding !IsSeparator}"
+                                                    DragDrop.AllowDrop="True"
+                                                    PointerPressed="OnModRowPointerPressed"
+                                                    PointerMoved="OnModRowPointerMoved"
+                                                    Background="{Binding ModRowBackgroundHex}"
+                                                    BorderBrush="{Binding ModRowLeftBorderBrushHex}"
+                                                    BorderThickness="3,0,0,0"
+                                                    CornerRadius="4"
+                                                    Padding="8,6"
+                                                    Margin="{Binding ModRowMargin}">
+
+                                                <Border.ContextMenu>
+                                                    <ContextMenu Opening="OnModContextMenuOpening"/>
+                                                </Border.ContextMenu>
+                                                <Grid ColumnDefinitions="65, 60, *, 115, 45">
                                                     <CheckBox Grid.Column="0"
                                                               IsChecked="{Binding IsEnabled}"
                                                               Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleModCommand}"
@@ -276,31 +542,55 @@
                                                                FontWeight="Bold"
                                                                VerticalAlignment="Center"/>
 
-                                                    <TextBlock Grid.Column="2"
-                                                               Text="{Binding Name}"
-                                                               Foreground="#f5f5f6"
-                                                               FontWeight="Medium"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis"/>
+                                                    <Grid Grid.Column="2" ColumnDefinitions="*, Auto" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding Name}"
+                                                                   Foreground="#f5f5f6"
+                                                                   FontWeight="Medium"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <Border Grid.Column="1"
+                                                                IsVisible="{Binding HasConflicts}"
+                                                                ToolTip.Tip="{Binding ConflictTooltip}"
+                                                                Background="#121216"
+                                                                BorderBrush="{Binding ConflictBadgeColorHex}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="5,1"
+                                                                Margin="6,0,0,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding ConflictBadgeText}"
+                                                                       Foreground="{Binding ConflictBadgeColorHex}"
+                                                                       FontSize="10"
+                                                                       FontWeight="Bold"/>
+                                                        </Border>
+                                                    </Grid>
 
-                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
                                                         <Button Content="▲"
-                                                                Padding="6,2"
+                                                                Padding="5,2"
                                                                 FontSize="10"
                                                                 Background="#2a2a35"
                                                                 Foreground="#e4e4e7"
                                                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).MoveModUpCommand}"
                                                                 CommandParameter="{Binding}"/>
                                                         <Button Content="▼"
-                                                                Padding="6,2"
+                                                                Padding="5,2"
                                                                 FontSize="10"
                                                                 Background="#2a2a35"
                                                                 Foreground="#e4e4e7"
                                                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).MoveModDownCommand}"
                                                                 CommandParameter="{Binding}"/>
+                                                        <Button Content="📂"
+                                                                Click="OnSendToSectionButtonClicked"
+                                                                ToolTip.Tip="Send mod to a specific section (or right-click row)"
+                                                                Padding="5,2"
+                                                                FontSize="10"
+                                                                Background="#2a2a35"
+                                                                Foreground="#fb923c"/>
                                                         <Button Content="⇅"
                                                                 ToolTip.Tip="Move between Core Mods and Texture / Asset Packs"
-                                                                Padding="6,2"
+                                                                Padding="5,2"
                                                                 FontSize="10"
                                                                 Background="#2a2a35"
                                                                 Foreground="#38bdf8"
@@ -319,6 +609,8 @@
                                                             CommandParameter="{Binding}"/>
                                                 </Grid>
                                             </Border>
+
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -326,10 +618,10 @@
                         </Grid>
                     </Border>
                     <!-- GAP BETWEEN TABLES (Row 3) -->
-                    <Border Grid.Row="3"/>
+                    <Border Grid.Row="4"/>
 
                     <!-- TEXTURE / ASSET PACKS TABLE (Row 4 - Orange Border) -->
-                    <Border Grid.Row="4" Background="#09090b" BorderBrush="#E54E00" BorderThickness="1.5" CornerRadius="6" Padding="8">
+                    <Border Grid.Row="5" Background="#09090b" BorderBrush="#E54E00" BorderThickness="1.5" CornerRadius="6" Padding="8">
                         <Grid RowDefinitions="Auto, *">
                             <!-- Table Column Headers -->
                             <Grid Grid.Row="0" ColumnDefinitions="65, 60, *, 90, 45" Margin="8,4,8,8">
@@ -345,7 +637,19 @@
                                 <ItemsControl ItemsSource="{Binding AssetMods}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="models:InstalledModItem">
-                                            <Border Background="#18181f" CornerRadius="4" Padding="8,6" Margin="0,0,0,4">
+                                                <Border DragDrop.AllowDrop="True"
+                                                    PointerPressed="OnModRowPointerPressed"
+                                                    PointerMoved="OnModRowPointerMoved"
+                                                    Background="#18181f"
+                                                    BorderBrush="Transparent"
+                                                    BorderThickness="0,2,0,0"
+                                                    CornerRadius="4"
+                                                    Padding="8,6"
+                                                    Margin="0,0,0,4">
+                                                <Border.ContextMenu>
+                                                    <ContextMenu Opening="OnModContextMenuOpening"/>
+                                                </Border.ContextMenu>
+
                                                 <Grid ColumnDefinitions="65, 60, *, 90, 45">
                                                     <CheckBox Grid.Column="0"
                                                               IsChecked="{Binding IsEnabled}"
@@ -359,12 +663,30 @@
                                                                FontWeight="Bold"
                                                                VerticalAlignment="Center"/>
 
-                                                    <TextBlock Grid.Column="2"
-                                                               Text="{Binding Name}"
-                                                               Foreground="#f5f5f6"
-                                                               FontWeight="Medium"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis"/>
+                                                                                                       <Grid Grid.Column="2" ColumnDefinitions="*, Auto" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding Name}"
+                                                                   Foreground="#f5f5f6"
+                                                                   FontWeight="Medium"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <Border Grid.Column="1"
+                                                                IsVisible="{Binding HasConflicts}"
+                                                                ToolTip.Tip="{Binding ConflictTooltip}"
+                                                                Background="#121216"
+                                                                BorderBrush="{Binding ConflictBadgeColorHex}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="5,1"
+                                                                Margin="6,0,0,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding ConflictBadgeText}"
+                                                                       Foreground="{Binding ConflictBadgeColorHex}"
+                                                                       FontSize="10"
+                                                                       FontWeight="Bold"/>
+                                                        </Border>
+                                                    </Grid>
+
 
                                                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
                                                         <Button Content="▲"

@@ -2,15 +2,23 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using PercivalMM.Core.Models;
 using SharpCompress.Archives;
 using SharpCompress.Common;
 
 namespace PercivalMM.Core.Services
 {
-    public class ModInstaller
+        public class ModInstaller
     {
+        public static Func<FomodPackageConfig, Task<bool>>? PromptFomodWizardAsync { get; set; }
+
         public static void InstallZipMod(string archivePath, string targetGameRootDirectory, string gameName = "The Witcher 3: Wild Hunt")
+        {
+            InstallZipModAsync(archivePath, targetGameRootDirectory, gameName).GetAwaiter().GetResult();
+        }
+
+        public static async Task InstallZipModAsync(string archivePath, string targetGameRootDirectory, string gameName = "The Witcher 3: Wild Hunt")
         {
             Console.WriteLine($"\n📦 [PercivalMM] Staging installation archive: {Path.GetFileName(archivePath)}");
 
@@ -41,10 +49,10 @@ namespace PercivalMM.Core.Services
                     using var proc = System.Diagnostics.Process.Start(psi);
                     if (proc != null)
                     {
-                        proc.WaitForExit();
+                        await proc.WaitForExitAsync();
                         if (proc.ExitCode != 0)
                         {
-                            string err = proc.StandardError.ReadToEnd();
+                            string err = await proc.StandardError.ReadToEndAsync();
                             throw new Exception($"Native 7z extraction failed (exit {proc.ExitCode}): {err}");
                         }
                     }
@@ -67,6 +75,54 @@ namespace PercivalMM.Core.Services
                         }
                     }
                 }
+
+                // --- UNIVERSAL FOMOD INSTALLER PIPELINE (Skyrim, Starfield, Fallout 4, Cyberpunk, BG3, etc.) ---
+                string fallbackName = ModContainerService.CleanArchiveDisplayName(archivePath);
+                var fomodConfig = FomodParserService.TryParseFomod(tempExtractionPath, fallbackName);
+                if (fomodConfig != null)
+                {
+                    if (PromptFomodWizardAsync != null)
+                    {
+                        bool confirmed = await PromptFomodWizardAsync(fomodConfig);
+                        if (!confirmed)
+                        {
+                            Console.WriteLine($"🚫 [FOMOD] Installation cancelled by user for '{fomodConfig.ModuleName}'.");
+                            return;
+                        }
+                    }
+
+                    string displayName = string.IsNullOrWhiteSpace(fomodConfig.ModuleName) ? fallbackName : fomodConfig.ModuleName;
+                    string containerDir = ModContainerService.GetContainerDirectory(targetGameRootDirectory, displayName);
+                    if (Directory.Exists(containerDir)) Directory.Delete(containerDir, true);
+
+                    string subfolderPrefix = ResolveFomodSubfolderPrefix(gameName);
+                    int stagedCount = FomodParserService.StageSelectedFomodFiles(fomodConfig, containerDir, subfolderPrefix);
+
+                    var stagedFiles = Directory.Exists(containerDir)
+                        ? Directory.GetFiles(containerDir, "*.*", SearchOption.AllDirectories)
+                        : Array.Empty<string>();
+
+                    bool hasCodeOrEsp = stagedFiles.Any(f =>
+                        SkyrimPluginExtensions.Contains(Path.GetExtension(f)) ||
+                        f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".pex", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".reds", StringComparison.OrdinalIgnoreCase));
+
+                    ModTier tier = hasCodeOrEsp ? ModTier.Core : ModTier.Assets;
+
+                    ModContainerService.SaveManifest(containerDir, new ModContainerManifest
+                    {
+                        DisplayName = displayName,
+                        GameName = gameName,
+                        Tier = tier,
+                        IsEnabled = true
+                    });
+
+                    Console.WriteLine($"🧙 [FOMOD] Installed '{displayName}' ({stagedCount} file(s), Tier: {tier}).");
+                    return;
+                }
+
 
                 // --- VALHEIM (BepInEx) PIPELINE ---
                 if (gameName.Contains("Valheim", StringComparison.OrdinalIgnoreCase))
@@ -96,6 +152,13 @@ namespace PercivalMM.Core.Services
                     return;
                 }
 
+                // --- SKYRIM SPECIAL EDITION PIPELINE ---
+                if (gameName.Contains("Skyrim", StringComparison.OrdinalIgnoreCase))
+                {
+                    InstallSkyrimArchive(tempExtractionPath, archivePath, targetGameRootDirectory, gameName);
+                    return;
+                }
+
                 // --- THE WITCHER 3 CONTAINER PIPELINE ---
                 InstallWitcher3Archive(tempExtractionPath, archivePath, targetGameRootDirectory, gameName);
             }
@@ -111,6 +174,19 @@ namespace PercivalMM.Core.Services
                 }
             }
         }
+                private static string ResolveFomodSubfolderPrefix(string gameName)
+        {
+            if (gameName.Contains("Skyrim", StringComparison.OrdinalIgnoreCase) ||
+                gameName.Contains("Starfield", StringComparison.OrdinalIgnoreCase) ||
+                gameName.Contains("Fallout", StringComparison.OrdinalIgnoreCase) ||
+                gameName.Contains("Oblivion", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Data";
+            }
+
+            return string.Empty;
+        }
+
         private static void InstallWitcher3Archive(string tempExtractionPath, string archivePath, string targetGameRootDirectory, string gameName)
         {
             string displayName = ModContainerService.CleanArchiveDisplayName(archivePath);
@@ -455,6 +531,232 @@ namespace PercivalMM.Core.Services
             });
             Console.WriteLine($"✅ Staged Divinity: OS 2 container '{displayName}' ({pakFiles.Length} .pak file(s)).");
         }
+private static readonly string[] SkyrimDataSubfolders =
+{
+    "meshes", "textures", "skse", "scripts", "interface", "sound",
+    "seq", "strings", "music", "shadersfx", "video", "grass", "lodsettings"
+};
+
+private static readonly string[] SkyrimPluginExtensions = { ".esp", ".esm", ".esl" };
+
+private static readonly string[] SkyrimRootDllIndicators =
+{
+    "d3dx9_42.dll", "tbb.dll", "tbbmalloc.dll", "d3d11.dll", "d3dcompiler_46e.dll", "enbhost.exe", "dxgi.dll"
+};
+
+private static readonly string[] SkyrimEnbPresetFiles =
+{
+    "enbseries.ini", "enblocal.ini", "ReShade.ini", "ReShadePreset.ini"
+};
+
+private static readonly string[] SkyrimEnbPresetFolders =
+{
+    "enbseries", "reshade-shaders"
+};
+
+private static void InstallSkyrimArchive(string tempExtractionPath, string archivePath, string targetGameRootDirectory, string gameName)
+{
+    string displayName = ModContainerService.CleanArchiveDisplayName(archivePath);
+
+    // 1. Detect SKSE64 Framework archive (contains skse64_loader.exe)
+    var skseLoader = Directory.GetFiles(tempExtractionPath, "skse64_loader.exe", SearchOption.AllDirectories).FirstOrDefault();
+    if (skseLoader != null)
+    {
+        string skseRoot = Directory.GetParent(skseLoader)!.FullName;
+
+        // Copy root SKSE64 files (skse64_loader.exe, skse64_*.dll) to Skyrim root
+        foreach (var file in Directory.GetFiles(skseRoot))
+        {
+            string fileName = Path.GetFileName(file);
+            if (fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(file, Path.Combine(targetGameRootDirectory, fileName), true);
+            }
+        }
+
+        // Route Steam launcher to skse64_loader.exe so Steam Play / Percival Launch boots SKSE automatically
+        string launcherPath = Path.Combine(targetGameRootDirectory, "SkyrimSELauncher.exe");
+        string launcherBackup = Path.Combine(targetGameRootDirectory, "SkyrimSELauncher.exe.bak");
+        if (File.Exists(launcherPath) && !File.Exists(launcherBackup) && new FileInfo(launcherPath).LinkTarget == null)
+        {
+            File.Move(launcherPath, launcherBackup);
+        }
+        if (!File.Exists(launcherPath))
+        {
+            File.Copy(skseLoader, launcherPath, true);
+        }
+
+        // Stage SKSE Data/Scripts into a managed container
+        string skseDataDir = Path.Combine(skseRoot, "Data");
+        if (Directory.Exists(skseDataDir))
+        {
+            string skseContainer = ModContainerService.GetContainerDirectory(targetGameRootDirectory, "SKSE64 Scripts");
+            if (Directory.Exists(skseContainer)) Directory.Delete(skseContainer, true);
+
+            CopySkyrimDataNormalized(skseDataDir, Path.Combine(skseContainer, "Data"));
+            ModContainerService.SaveManifest(skseContainer, new ModContainerManifest
+            {
+                DisplayName = "SKSE64 Scripts",
+                GameName = gameName,
+                Tier = ModTier.Core,
+                IsEnabled = true,
+                Priority = 1
+            });
+        }
+
+        Console.WriteLine("✅ Installed SKSE64 framework, routed Steam launcher, and staged SKSE64 Scripts container!");
+        return;
+    }
+
+    string containerDir = ModContainerService.GetContainerDirectory(targetGameRootDirectory, displayName);
+    if (Directory.Exists(containerDir)) Directory.Delete(containerDir, true);
+
+        // 2. Detect Game-Root packages: ENB Binaries (WrapperVersion/), ENB/ReShade Presets, or Engine Fixes Part 2
+    var allExtractedFiles = Directory.GetFiles(tempExtractionPath, "*.*", SearchOption.AllDirectories);
+    var allExtractedDirs = Directory.GetDirectories(tempExtractionPath, "*", SearchOption.AllDirectories);
+
+    bool hasPlugins = allExtractedFiles.Any(f =>
+        SkyrimPluginExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+
+    var rootBinaryAnchor = allExtractedFiles.FirstOrDefault(f =>
+        SkyrimRootDllIndicators.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase) &&
+        !f.Contains("InjectorVersion", StringComparison.OrdinalIgnoreCase));
+
+    var enbPresetFileAnchor = allExtractedFiles.FirstOrDefault(f =>
+        SkyrimEnbPresetFiles.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase));
+
+    var enbPresetFolderAnchor = allExtractedDirs.FirstOrDefault(d =>
+        SkyrimEnbPresetFolders.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase));
+
+    string? gameRootPayload = null;
+    if (rootBinaryAnchor != null && !hasPlugins)
+    {
+        gameRootPayload = Directory.GetParent(rootBinaryAnchor)!.FullName;
+    }
+    else if ((enbPresetFileAnchor != null || enbPresetFolderAnchor != null) && !hasPlugins)
+    {
+        gameRootPayload = enbPresetFileAnchor != null
+            ? Directory.GetParent(enbPresetFileAnchor)!.FullName
+            : Directory.GetParent(enbPresetFolderAnchor!)!.FullName;
+    }
+
+    if (gameRootPayload != null)
+    {
+        CopyDirectoryCrossDevice(gameRootPayload, containerDir);
+
+        var stagedRootFiles = Directory.GetFiles(containerDir, "*.*", SearchOption.AllDirectories)
+            .Select(Path.GetFileName)
+            .Where(n => n != null)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        bool needsD3d11 = stagedRootFiles.Contains("d3d11.dll") ||
+                          stagedRootFiles.Contains("enbseries.ini") ||
+                          Directory.Exists(Path.Combine(containerDir, "enbseries"));
+
+        bool needsDxgi = stagedRootFiles.Contains("dxgi.dll") ||
+                         stagedRootFiles.Contains("ReShade.ini") ||
+                         Directory.Exists(Path.Combine(containerDir, "reshade-shaders"));
+
+        ModContainerService.SaveManifest(containerDir, new ModContainerManifest
+        {
+            DisplayName = displayName,
+            GameName = gameName,
+            Tier = ModTier.Assets,
+            IsEnabled = true,
+            DeployToGameRoot = true,
+            RequiresD3d11Override = needsD3d11,
+            RequiresDxgiOverride = needsDxgi
+        });
+
+        Console.WriteLine($"🎨 Staged Game-Root ENB/ReShade/Binary container: {displayName} (d3d11={needsD3d11}, dxgi={needsDxgi}).");
+        return;
+    }
+
+    // 3. Standard Data/ Mod Normalization (unwraps Data/ or single wrapper folder)
+    string sourcePayload = ResolveSkyrimDataPayloadRoot(tempExtractionPath);
+    string containerDataDest = Path.Combine(containerDir, "Data");
+    CopySkyrimDataNormalized(sourcePayload, containerDataDest);
+
+    // 4. Determine Core vs. Assets tier automatically
+    var stagedFiles = Directory.GetFiles(containerDataDest, "*.*", SearchOption.AllDirectories);
+    bool hasCodeOrEsp = stagedFiles.Any(f =>
+        SkyrimPluginExtensions.Contains(Path.GetExtension(f)) ||
+        f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+        f.EndsWith(".pex", StringComparison.OrdinalIgnoreCase));
+
+    ModTier tier = hasCodeOrEsp ? ModTier.Core : ModTier.Assets;
+
+    ModContainerService.SaveManifest(containerDir, new ModContainerManifest
+    {
+        DisplayName = displayName,
+        GameName = gameName,
+        Tier = tier,
+        IsEnabled = true
+    });
+    Console.WriteLine($"✅ Staged Skyrim SE container '{displayName}' (Tier: {tier}).");
+}
+
+private static string ResolveSkyrimDataPayloadRoot(string tempExtractionPath)
+{
+    // If an explicit "Data" directory exists inside the archive, use it directly
+    var explicitDataDir = Directory.GetDirectories(tempExtractionPath, "Data", SearchOption.AllDirectories)
+        .OrderBy(d => d.Length)
+        .FirstOrDefault();
+    if (explicitDataDir != null)
+        return explicitDataDir;
+
+    // Look for a directory directly containing .esp/.esm/.esl or canonical Skyrim subfolders (meshes, textures, skse, etc.)
+    var candidateDirs = new List<string> { tempExtractionPath };
+    candidateDirs.AddRange(Directory.GetDirectories(tempExtractionPath, "*", SearchOption.AllDirectories));
+
+    foreach (var dir in candidateDirs.OrderBy(d => d.Length))
+    {
+        bool hasDirectPlugin = Directory.GetFiles(dir, "*.*", SearchOption.TopDirectoryOnly)
+            .Any(f => SkyrimPluginExtensions.Contains(Path.GetExtension(f)));
+        if (hasDirectPlugin)
+            return dir;
+
+        bool hasSkyrimSubfolder = Directory.GetDirectories(dir, "*", SearchOption.TopDirectoryOnly)
+            .Any(sub => SkyrimDataSubfolders.Contains(Path.GetFileName(sub), StringComparer.OrdinalIgnoreCase));
+        if (hasSkyrimSubfolder)
+            return dir;
+    }
+
+    return tempExtractionPath;
+}
+
+private static void CopySkyrimDataNormalized(string sourceDir, string destDataDir)
+{
+    Directory.CreateDirectory(destDataDir);
+
+    foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
+    {
+        string relPath = Path.GetRelativePath(sourceDir, file);
+        string[] parts = relPath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        // Canonicalize top-level Skyrim Data subdirectories to lowercase to prevent Linux ext4 case mismatches
+        if (parts.Length > 1 && SkyrimDataSubfolders.Contains(parts[0], StringComparer.OrdinalIgnoreCase))
+        {
+            parts[0] = parts[0].ToLowerInvariant();
+        }
+        else if (parts.Length > 1 && parts[0].Equals("SKSE", StringComparison.OrdinalIgnoreCase))
+        {
+            parts[0] = "skse";
+        }
+
+        // Also normalize SKSE/Plugins -> skse/plugins
+        if (parts.Length > 2 && parts[0] == "skse" && parts[1].Equals("Plugins", StringComparison.OrdinalIgnoreCase))
+        {
+            parts[1] = "plugins";
+        }
+
+        string normalizedRel = Path.Combine(parts);
+        string destFile = Path.Combine(destDataDir, normalizedRel);
+        Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
+        File.Copy(file, destFile, true);
+    }
+}
 
         private static void CopyDirectoryCrossDevice(string sourceDir, string destDir)
         {

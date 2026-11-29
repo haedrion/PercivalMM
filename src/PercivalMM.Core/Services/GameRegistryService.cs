@@ -156,7 +156,34 @@ namespace PercivalMM.Core.Services
                 SweepRelPaths = new() { "Larian Studios/Divinity Original Sin 2 Definitive Edition/Mods" },
                 DirectorySymlinkPrefixes = new(),
                 SyncEngine = "DOS2"
-            }
+            },
+            new GameDefinition
+            {
+                SteamAppId = "489830",
+                NexusDomain = "skyrimspecialedition",
+                GameName = "The Elder Scrolls V: Skyrim Special Edition",
+                DefaultInstallFolderName = "Skyrim Special Edition",
+                LaunchButtonLabel = "🐉 Launch Skyrim SE",
+                BannerFileName = "skyrimse.png",
+                ModTypeBadge = "ESP",
+                TargetRoot = DeploymentTargetRoot.GameInstall,
+                ActiveModsRelPath = "Data",
+                DisabledModsRelPath = "Data_Disabled",
+                SweepRelPaths = new()
+                {
+                    "Data",
+                    "Data/SKSE/Plugins",
+                    "Data/Scripts",
+                    "Data/Interface",
+                    "Data/meshes",
+                    "Data/textures",
+                    "Data/sound",
+                    "Data/seq"
+            },
+            DirectorySymlinkPrefixes = new(),
+            SyncEngine = "SkyrimSE"
+        },
+
         };
     }
 }

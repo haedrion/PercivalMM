@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using PercivalMM.Core.Games;
 using PercivalMM.Core.Models;
@@ -23,22 +24,44 @@ namespace PercivalMM.UI.ViewModels
         public ObservableCollection<InstalledModItem> CoreMods { get; } = new();
         public ObservableCollection<InstalledModItem> AssetMods { get; } = new();
         public IEnumerable<InstalledModItem> InstalledMods => CoreMods.Concat(AssetMods);
+        public ObservableCollection<ProtonToolEntry> DetectedProtonTools { get; } = new();
+
+        private ProtonToolEntry? _selectedProtonTool;
+        public ProtonToolEntry? SelectedProtonTool
+        {
+            get => _selectedProtonTool;
+            set { _selectedProtonTool = value; RaisePropertyChanged(); }
+        }
+
+        private bool _isRunningProtonTool;
+        public bool IsRunningProtonTool
+        {
+            get => _isRunningProtonTool;
+            set { _isRunningProtonTool = value; RaisePropertyChanged(); }
+        }
+
+        public ICommand RunSelectedProtonToolCommand { get; }
 
         private readonly ProfileService _profileService = new();
         public ObservableCollection<PlaythroughProfile> Profiles { get; } = new();
-
+        private string? _activeProfileId;
         private PlaythroughProfile? _selectedProfile;
         public PlaythroughProfile? SelectedProfile
         {
             get => _selectedProfile;
-            set
-            {
-                if (_selectedProfile == value) return;
-                _selectedProfile = value;
-                RaisePropertyChanged();
-                if (value != null)
-                    ApplySelectedProfile(value);
-            }
+                     set
+         {
+             if (_selectedProfile == value) return;
+             string? previousId = _activeProfileId;
+             _selectedProfile = value;
+             RaisePropertyChanged();
+             if (value != null)
+             {
+                 ApplySelectedProfile(value, previousId);
+                 _activeProfileId = value.Id;
+             }
+         }
+
         }
 
         private string _newProfileName = string.Empty;
@@ -114,7 +137,14 @@ namespace PercivalMM.UI.ViewModels
         public ICommand SwitchModTierCommand { get; }
         public ICommand SaveProfileCommand { get; }
         public ICommand DeleteProfileCommand { get; }
-
+        public ICommand AddCoreSeparatorCommand { get; }
+        public ICommand AddBethesdaSectionsCommand { get; }
+        public ICommand ToggleSeparatorCollapseCommand { get; }
+        public ICommand ToggleSectionModsCommand { get; }
+        public ICommand CycleSeparatorLevelCommand { get; }
+        public ICommand ToggleSeparatorEditCommand { get; }
+        public ICommand SaveSeparatorStyleCommand { get; }
+       
         private string _nexusApiKey = NxmHandlerService.LoadApiKey();
         public string NexusApiKey
         {
@@ -172,8 +202,48 @@ namespace PercivalMM.UI.ViewModels
             SwitchModTierCommand = new RelayCommand<InstalledModItem>(ExecuteSwitchModTier);
             SaveProfileCommand = new RelayCommand(SaveCurrentProfile);
             DeleteProfileCommand = new RelayCommand(DeleteSelectedProfile);
+            AddCoreSeparatorCommand = new RelayCommand(ExecuteAddCoreSeparator);
+            AddBethesdaSectionsCommand = new RelayCommand(ExecuteAddBethesdaSections);
+            ToggleSeparatorCollapseCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSeparatorCollapse);
+            ToggleSectionModsCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSectionMods);
+            CycleSeparatorLevelCommand = new RelayCommand<InstalledModItem>(ExecuteCycleSeparatorLevel);
+            ToggleSeparatorEditCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSeparatorEdit);
+            SaveSeparatorStyleCommand = new RelayCommand<InstalledModItem>(SaveSeparatorStyle);
+
             ToggleNxmHandlerCommand = new RelayCommand(ExecuteToggleNxmHandler);
             AuthorizeNexusCommand = new RelayCommand(async () => await ExecuteAuthorizeNexusAsync());
+                        RunSelectedProtonToolCommand = new RelayCommand(async () => await ExecuteRunSelectedProtonToolAsync());
+                     ModInstaller.PromptFomodWizardAsync = async (fomodConfig) =>
+         {
+             async Task<bool> ShowWizardOnUiAsync()
+             {
+                 try
+                 {
+                     var appLifetime = Avalonia.Application.Current?.ApplicationLifetime
+                         as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime;
+                     var owner = appLifetime?.MainWindow;
+
+                     var wizard = new Views.FomodWizardWindow(fomodConfig);
+                     if (owner != null)
+                         await wizard.ShowDialog(owner);
+                     else
+                         wizard.Show();
+
+                     return wizard.ConfirmedInstall;
+                 }
+                 catch (Exception ex)
+                 {
+                     Log($"⚠️ [FOMOD UI Error] {ex.Message}");
+                     return false;
+                 }
+             }
+
+             if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                 return await ShowWizardOnUiAsync();
+
+             return await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(ShowWizardOnUiAsync);
+         };
+
             if (!string.IsNullOrWhiteSpace(NexusApiKey))
             {
                 _ = VerifySavedNexusKeyOnStartupAsync();
@@ -255,7 +325,7 @@ namespace PercivalMM.UI.ViewModels
 
                     ModTier tier = DetectFolderTier(entry.Dir, manifest.Tier);
 
-                    var item = new InstalledModItem
+                                        var item = new InstalledModItem
                     {
                         Name = manifest.DisplayName,
                         FolderPath = entry.Dir,
@@ -265,7 +335,9 @@ namespace PercivalMM.UI.ViewModels
                         IsEnabled = manifest.IsEnabled,
                         Tier = tier,
                         ItemKind = manifest.ItemKind,
-                        CategoryGroup = manifest.CategoryGroup
+                        CategoryGroup = manifest.CategoryGroup,
+                        AccentColorHex = string.IsNullOrWhiteSpace(manifest.AccentColorHex) ? "#E54E00" : manifest.AccentColorHex,
+                        SeparatorLevel = Math.Clamp(manifest.SeparatorLevel, 1, 4)
                     };
 
                     if (tier == ModTier.Assets)
@@ -298,17 +370,21 @@ namespace PercivalMM.UI.ViewModels
                     CoreMods.Add(item);
             }
 
-            if (Directory.Exists(activeDir))
+                        if (ActiveGameDef?.SyncEngine != "SkyrimSE")
             {
-                foreach (var dir in Directory.GetDirectories(activeDir).OrderBy(d => d))
-                    AddDiscoveredFolder(dir, true);
+                if (Directory.Exists(activeDir))
+                {
+                    foreach (var dir in Directory.GetDirectories(activeDir).OrderBy(d => d))
+                        AddDiscoveredFolder(dir, true);
+                }
+
+                if (Directory.Exists(disabledDir))
+                {
+                    foreach (var dir in Directory.GetDirectories(disabledDir).OrderBy(d => d))
+                        AddDiscoveredFolder(dir, false);
+                }
             }
 
-            if (Directory.Exists(disabledDir))
-            {
-                foreach (var dir in Directory.GetDirectories(disabledDir).OrderBy(d => d))
-                    AddDiscoveredFolder(dir, false);
-            }
             // 3. Load Valheim HD Texture / Asset Packs (.percival_staging/AssetPacks/)
             if (IsValheimActive)
             {
@@ -332,6 +408,9 @@ namespace PercivalMM.UI.ViewModels
                     }
                 }
             }
+RecalculateSectionVisibility(CoreMods);
+RecalculateSectionVisibility(AssetMods);
+            RefreshDetectedProtonTools();
 
             TelemetryLogStreamText += $"\n[Grid Sync] Discovered {CoreMods.Count} core mod(s) & {AssetMods.Count} asset pack(s) for {SelectedGame.GameName}.";
             RunConflictCheck();
@@ -354,13 +433,15 @@ namespace PercivalMM.UI.ViewModels
 
             var files = Directory.GetFiles(folderPath, "*.*", SearchOption.AllDirectories);
 
-            bool hasCodeOrPlugin = files.Any(f =>
+                        bool hasCodeOrPlugin = files.Any(f =>
                 f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                f.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) ||
                 f.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) ||
                 f.EndsWith(".ws", StringComparison.OrdinalIgnoreCase) ||
                 f.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
                 f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
-                f.EndsWith(".esl", StringComparison.OrdinalIgnoreCase));
+                f.EndsWith(".esl", StringComparison.OrdinalIgnoreCase) ||
+                f.Replace('\\', '/').Contains("/skse/", StringComparison.OrdinalIgnoreCase));
 
             if (hasCodeOrPlugin) return ModTier.Core;
 
@@ -436,6 +517,17 @@ namespace PercivalMM.UI.ViewModels
                     string dos2SyncResult = DivinityOS2ConfigSync.SyncLoadOrder(DiscoveredGamePathText, InstalledMods);
                     Log($"[DOS2 Sync] {dos2SyncResult}");
                     break;
+                                 
+                case "SkyrimSE":
+                    foreach (var guardLog in SksePluginGuardService.GuardIncompatibleSksePlugins(
+                        DiscoveredGamePathText, AutoAlignModVersions))
+                    {
+                        Log(guardLog);
+                    }
+                    string skyrimSyncResult = SkyrimConfigSync.SyncLoadOrder(DiscoveredGamePathText, InstalledMods);
+                    Log($"[Skyrim Sync] {skyrimSyncResult}");
+                    break;
+
             }
         }
 
@@ -534,7 +626,8 @@ namespace PercivalMM.UI.ViewModels
                     }
                 }
             }
-
+            RecalculateSectionVisibility(CoreMods);
+            RecalculateSectionVisibility(AssetMods);
             var snapshot = targetList.ToList();
             targetList.Clear();
             foreach (var item in snapshot) targetList.Add(item);
@@ -629,7 +722,17 @@ namespace PercivalMM.UI.ViewModels
         }
 
         private async void ExecuteLaunchGame()
+        
         {
+                        if (SelectedGame.SteamAppId == "489830" && Directory.Exists(DiscoveredGamePathText))
+            {
+                foreach (var guardLog in SksePluginGuardService.GuardIncompatibleSksePlugins(
+                    DiscoveredGamePathText, AutoAlignModVersions))
+                {
+                    Log(guardLog);
+                }
+            }
+
             if (!Directory.Exists(DiscoveredGamePathText))
             {
                 TelemetryLogStreamText += "\n⚠️ [Launcher] Cannot launch: Target game directory not verified.";
@@ -680,8 +783,15 @@ namespace PercivalMM.UI.ViewModels
                 Profiles.Add(defaultProfile);
             }
 
-            _selectedProfile = Profiles.FirstOrDefault();
-            RaisePropertyChanged(nameof(SelectedProfile));
+         _selectedProfile = Profiles.FirstOrDefault();
+         _activeProfileId = _selectedProfile?.Id;
+         if (_selectedProfile != null)
+         {
+             SaveProfileIsolationService.SwitchProfileSaves(
+                 DiscoveredGamePathText, SelectedGame.SteamAppId, null, _selectedProfile.Id, _selectedProfile.Name);
+         }
+         RaisePropertyChanged(nameof(SelectedProfile));
+
         }
 
         public void SaveCurrentProfile()
@@ -713,6 +823,8 @@ namespace PercivalMM.UI.ViewModels
             {
                 RefreshProfiles();
                 _selectedProfile = Profiles.FirstOrDefault(p => p.Id == captured.Id);
+                             _activeProfileId = captured.Id;
+
                 RaisePropertyChanged(nameof(SelectedProfile));
             }
             finally
@@ -722,19 +834,21 @@ namespace PercivalMM.UI.ViewModels
 
             Log($"💾 [Profiles] Saved state to '{captured.Name}'.");
         }
-        public void DeleteSelectedProfile()
-        {
-            if (!Directory.Exists(DiscoveredGamePathText) || SelectedProfile == null || Profiles.Count <= 1)
-                return;
+             public void DeleteSelectedProfile()
+     {
+         if (!Directory.Exists(DiscoveredGamePathText) || SelectedProfile == null || Profiles.Count <= 1)
+             return;
 
-            string deletedName = SelectedProfile.Name;
-            _profileService.DeleteProfile(DiscoveredGamePathText, SelectedProfile);
-            RefreshProfiles();
-            if (_selectedProfile != null)
-                ApplySelectedProfile(_selectedProfile);
+         string deletedName = SelectedProfile.Name;
+         string deletedId = SelectedProfile.Id;
+         _profileService.DeleteProfile(DiscoveredGamePathText, SelectedProfile);
+         SaveProfileIsolationService.DeleteProfileSaveVault(DiscoveredGamePathText, deletedId);
+         RefreshProfiles();
+         if (_selectedProfile != null)
+             ApplySelectedProfile(_selectedProfile);
 
-            Log($"🗑️ [Profiles] Deleted profile '{deletedName}'.");
-        }
+         Log($"🗑️ [Profiles] Deleted profile '{deletedName}'.");
+     }
 
         private bool _isApplyingProfile;
 
@@ -755,35 +869,59 @@ namespace PercivalMM.UI.ViewModels
             SelectedProfile.LastModifiedUtc = updated.LastModifiedUtc;
         }
 
-        private void ApplySelectedProfile(PlaythroughProfile profile)
-        {
-            _isApplyingProfile = true;
-            try
-            {
-                _profileService.ApplyProfileToLists(profile, CoreMods, AssetMods);
+             private void ApplySelectedProfile(PlaythroughProfile profile, string? previousProfileId = null)
+     {
+         _isApplyingProfile = true;
+         try
+         {
+             string saveMsg = SaveProfileIsolationService.SwitchProfileSaves(
+                 DiscoveredGamePathText,
+                 SelectedGame.SteamAppId,
+                 previousProfileId,
+                 profile.Id,
+                 profile.Name);
+             Log(saveMsg);
 
-                foreach (var mod in CoreMods)
-                    ExecuteToggleMod(mod);
-                foreach (var asset in AssetMods)
-                    ExecuteToggleMod(asset);
+             _profileService.ApplyProfileToLists(profile, CoreMods, AssetMods);
 
-                var coreSnap = CoreMods.ToList();
-                CoreMods.Clear();
-                foreach (var m in coreSnap) CoreMods.Add(m);
+             foreach (var mod in CoreMods.Concat(AssetMods))
+             {
+                 if (!string.IsNullOrEmpty(mod.StagingPath))
+                 {
+                     var manifest = ModContainerService.LoadManifest(mod.StagingPath);
+                     if (manifest != null)
+                     {
+                         manifest.IsEnabled = mod.IsEnabled;
+                         manifest.Priority = mod.Priority;
+                         ModContainerService.SaveManifest(mod.StagingPath, manifest);
+                     }
+                 }
+                 else
+                 {
+                     ExecuteToggleMod(mod);
+                 }
+             }
 
-                var assetSnap = AssetMods.ToList();
-                AssetMods.Clear();
-                foreach (var a in assetSnap) AssetMods.Add(a);
+             RecalculateSectionVisibility(CoreMods);
+             RecalculateSectionVisibility(AssetMods);
 
-                SyncActiveGameConfig();
-                RunConflictCheck();
-                Log($"🔀 [Profiles] Switched to '{profile.Name}'.");
-            }
-            finally
-            {
-                _isApplyingProfile = false;
-            }
-        }
+             var coreSnap = CoreMods.ToList();
+             CoreMods.Clear();
+             foreach (var m in coreSnap) CoreMods.Add(m);
+
+             var assetSnap = AssetMods.ToList();
+             AssetMods.Clear();
+             foreach (var a in assetSnap) AssetMods.Add(a);
+
+             SyncActiveGameConfig();
+             RunConflictCheck();
+             Log($"🔀 [Profiles] Switched to '{profile.Name}'.");
+         }
+         finally
+         {
+             _isApplyingProfile = false;
+         }
+     }
 
         private void ExecuteToggleNxmHandler()
         {
@@ -858,7 +996,7 @@ namespace PercivalMM.UI.ViewModels
             try
             {
                 string archivePath = await NxmHandlerService.DownloadFromNxmAsync(req, NexusApiKey, Log);
-                ModInstaller.InstallZipMod(archivePath, DiscoveredGamePathText, matchedGame.GameName);
+                await ModInstaller.InstallZipModAsync(archivePath, DiscoveredGamePathText, matchedGame.GameName);
                 RefreshInstalledModsGrid();
                 AutoSaveSelectedProfile();
                 Log($"🎉 [Nexus NXM] Installed '{Path.GetFileName(archivePath)}' for {matchedGame.GameName}.");
@@ -868,15 +1006,350 @@ namespace PercivalMM.UI.ViewModels
                 Log($"❌ [Nexus NXM Error] {ex.Message}");
             }
         }
+        private void CreatePersistedSeparator(string title, ModTier tier)
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            string safeFolder = "_sep_" + string.Concat(title.Split(Path.GetInvalidFileNameChars())).Trim().Replace(' ', '_');
+            string containerDir = ModContainerService.GetContainerDirectory(DiscoveredGamePathText, safeFolder);
+            Directory.CreateDirectory(containerDir);
+
+            int nextPriority = (tier == ModTier.Assets ? AssetMods.Count : CoreMods.Count) + 1;
+            ModContainerService.SaveManifest(containerDir, new ModContainerManifest
+            {
+                DisplayName = title,
+                GameName = SelectedGame.GameName,
+                Tier = tier,
+                ItemKind = ModItemKind.Separator,
+                IsEnabled = true,
+                Priority = nextPriority
+            });
+        }
+
+        private void ExecuteAddCoreSeparator()
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            string title = string.IsNullOrWhiteSpace(NewProfileName)
+                ? $"SECTION {CoreMods.Count(m => m.IsSeparator) + 1}"
+                : NewProfileName.Trim().ToUpperInvariant();
+            NewProfileName = string.Empty;
+
+            CreatePersistedSeparator(title, ModTier.Core);
+            RefreshInstalledModsGrid();
+            Log($"📑 [Radar Action] Added section divider: '{title}'.");
+        }
+
+        private void ExecuteAddBethesdaSections()
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            string[] starterSections =
+            {
+                "01. CORE & ENGINE FIXES",
+                "02. USER INTERFACE & HUD",
+                "03. GAMEPLAY & COMBAT",
+                "04. NPCS, FOLLOWERS & QUESTS",
+                "05. VISUALS, LIGHTING & TEXTURES",
+                "06. AUDIO & CONFLICT PATCHES"
+            };
+
+            foreach (var sec in starterSections)
+            {
+                if (!CoreMods.Any(m => m.IsSeparator && m.Name.Equals(sec, StringComparison.OrdinalIgnoreCase)))
+                {
+                    CreatePersistedSeparator(sec, ModTier.Core);
+                }
+            }
+
+            RefreshInstalledModsGrid();
+            Log("📑 [Radar Action] Initialized Bethesda load-order section dividers.");
+        }
+        private void ExecuteCycleSeparatorLevel(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            separator.SeparatorLevel = separator.SeparatorLevel >= 4 ? 1 : separator.SeparatorLevel + 1;
+            SaveSeparatorStyle(separator);
+            RecalculateSectionVisibility(GetCollectionForMod(separator));
+        }
+
+        private void ExecuteToggleSeparatorEdit(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            separator.IsEditingName = !separator.IsEditingName;
+            if (!separator.IsEditingName)
+            {
+                if (string.IsNullOrWhiteSpace(separator.Name))
+                    separator.Name = "UNNAMED SECTION";
+                SaveSeparatorStyle(separator);
+            }
+        }
+
+        public void SaveSeparatorStyle(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator || string.IsNullOrEmpty(separator.StagingPath)) return;
+
+            var manifest = ModContainerService.LoadManifest(separator.StagingPath) ?? new ModContainerManifest
+            {
+                DisplayName = separator.Name,
+                GameName = SelectedGame.GameName,
+                Tier = separator.Tier,
+                ItemKind = ModItemKind.Separator,
+                IsEnabled = true,
+                Priority = separator.Priority
+            };
+
+            manifest.DisplayName = separator.Name;
+            manifest.AccentColorHex = separator.AccentColorHex;
+            manifest.SeparatorLevel = separator.SeparatorLevel;
+            ModContainerService.SaveManifest(separator.StagingPath, manifest);
+        }
+
+        private void ExecuteToggleSeparatorCollapse(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            separator.IsCollapsed = !separator.IsCollapsed;
+            RecalculateSectionVisibility(GetCollectionForMod(separator));
+        }
+
+        private void ExecuteToggleSectionMods(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            var list = GetCollectionForMod(separator);
+            int startIdx = list.IndexOf(separator);
+            if (startIdx < 0) return;
+
+            var children = new List<InstalledModItem>();
+            for (int i = startIdx + 1; i < list.Count; i++)
+            {
+                if (list[i].IsSeparator) break;
+                children.Add(list[i]);
+            }
+
+            if (children.Count == 0) return;
+            bool targetState = children.Any(c => !c.IsEnabled);
+
+            foreach (var child in children)
+            {
+                child.IsEnabled = targetState;
+                if (!string.IsNullOrEmpty(child.StagingPath))
+                {
+                    var manifest = ModContainerService.LoadManifest(child.StagingPath);
+                    if (manifest != null)
+                    {
+                        manifest.IsEnabled = targetState;
+                        ModContainerService.SaveManifest(child.StagingPath, manifest);
+                    }
+                }
+            }
+
+            SyncActiveGameConfig();
+            AutoSaveSelectedProfile();
+            RunConflictCheck();
+            Log($"📑 [Section Toggle] {(targetState ? "Enabled" : "Disabled")} {children.Count} mod(s) under '{separator.Name}'.");
+        }
+
+                private static void RecalculateSectionVisibility(IEnumerable<InstalledModItem> items)
+        {
+            int collapsedAnchorLevel = 0;
+            string activeSectionColor = string.Empty;
+            int activeSectionDepth = 0;
+            int rowIndexInSection = 0;
+
+            foreach (var item in items)
+            {
+                if (item.IsSeparator)
+                {
+                    activeSectionColor = item.AccentColorHex;
+                    activeSectionDepth = item.SeparatorLevel;
+                    rowIndexInSection = 0;
+
+                    if (collapsedAnchorLevel > 0 && item.SeparatorLevel > collapsedAnchorLevel)
+                    {
+                        item.IsVisibleInGrid = false;
+                    }
+                    else
+                    {
+                        item.IsVisibleInGrid = true;
+                        collapsedAnchorLevel = item.IsCollapsed ? item.SeparatorLevel : 0;
+                    }
+                }
+                else
+                {
+                    item.SectionColorHex = activeSectionColor;
+                    item.SectionDepth = activeSectionDepth;
+                    item.IsAlternateRowInSection = (rowIndexInSection % 2) == 1;
+                    rowIndexInSection++;
+                    item.IsVisibleInGrid = collapsedAnchorLevel == 0;
+                }
+            }
+        }
+
 
         private void Log(string message)
         {
             TelemetryLogStreamText = $"{message}\n{TelemetryLogStreamText}";
         }
+        public void MoveModToTarget(InstalledModItem source, InstalledModItem target)
+        {
+            if (source == target) return;
+
+            var sourceList = GetCollectionForMod(source);
+            var targetList = GetCollectionForMod(target);
+            if (sourceList != targetList) return;
+
+            int oldIndex = sourceList.IndexOf(source);
+            int newIndex = targetList.IndexOf(target);
+            if (oldIndex < 0 || newIndex < 0 || oldIndex == newIndex) return;
+
+            sourceList.Move(oldIndex, newIndex);
+            FinalizePriorityReorder(sourceList, source);
+        }
+
+        public void SendModToSection(InstalledModItem mod, InstalledModItem targetSection)
+        {
+            if (mod.IsSeparator || !targetSection.IsSeparator) return;
+
+            if (mod.Tier == ModTier.Assets)
+            {
+                ExecuteSwitchModTier(mod);
+                mod = CoreMods.FirstOrDefault(m => m.StagingPath == mod.StagingPath) ?? mod;
+            }
+
+            int secIdx = CoreMods.IndexOf(targetSection);
+            if (secIdx < 0) return;
+
+            int insertIdx = CoreMods.Count;
+            for (int i = secIdx + 1; i < CoreMods.Count; i++)
+            {
+                if (CoreMods[i].IsSeparator && CoreMods[i].SeparatorLevel <= targetSection.SeparatorLevel)
+                {
+                    insertIdx = i;
+                    break;
+                }
+            }
+
+            int oldIdx = CoreMods.IndexOf(mod);
+            if (oldIdx < 0) return;
+
+            if (oldIdx < insertIdx) insertIdx--;
+            insertIdx = Math.Clamp(insertIdx, 0, CoreMods.Count - 1);
+
+            if (oldIdx != insertIdx)
+            {
+                CoreMods.Move(oldIdx, insertIdx);
+            }
+
+            if (targetSection.IsCollapsed)
+            {
+                targetSection.IsCollapsed = false;
+            }
+
+            FinalizePriorityReorder(CoreMods, mod);
+            Log($"📂 [Section Move] Sent '{mod.Name}' -> '{targetSection.Name}'.");
+        }
+
+        public void SendModToEdge(InstalledModItem mod, bool toTop)
+        {
+            var list = GetCollectionForMod(mod);
+            int oldIdx = list.IndexOf(mod);
+            if (oldIdx < 0) return;
+
+            int targetIdx = toTop ? 0 : list.Count - 1;
+            if (oldIdx != targetIdx)
+            {
+                list.Move(oldIdx, targetIdx);
+                FinalizePriorityReorder(list, mod);
+            }
+        }
+
+        private void FinalizePriorityReorder(ObservableCollection<InstalledModItem> list, InstalledModItem movedItem)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                list[i].Priority = i + 1;
+                if (!string.IsNullOrEmpty(list[i].StagingPath))
+                {
+                    var manifest = ModContainerService.LoadManifest(list[i].StagingPath);
+                    if (manifest != null)
+                    {
+                        manifest.Priority = i + 1;
+                        ModContainerService.SaveManifest(list[i].StagingPath, manifest);
+                    }
+                }
+            }
+
+            RecalculateSectionVisibility(list);
+            SyncActiveGameConfig();
+            AutoSaveSelectedProfile();
+            RunConflictCheck();
+        }
+        public void RefreshDetectedProtonTools()
+        {
+            string? prevExe = SelectedProtonTool?.ExePath;
+            DetectedProtonTools.Clear();
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            foreach (var t in ProtonToolRunnerService.DiscoverTools(DiscoveredGamePathText, SelectedGame.SteamAppId))
+                DetectedProtonTools.Add(t);
+
+            SelectedProtonTool = DetectedProtonTools.FirstOrDefault(t => t.ExePath == prevExe)
+                ?? DetectedProtonTools.FirstOrDefault();
+        }
+
+        public void RegisterCustomProtonTool(string exePath)
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+            ProtonToolRunnerService.RegisterCustomTool(DiscoveredGamePathText, exePath);
+            RefreshDetectedProtonTools();
+            SelectedProtonTool = DetectedProtonTools.FirstOrDefault(t => t.ExePath.Equals(exePath, StringComparison.OrdinalIgnoreCase))
+                ?? SelectedProtonTool;
+            Log($"🛠️ [Proton Tools] Registered custom tool: '{Path.GetFileName(exePath)}'.");
+        }
+
+        private async Task ExecuteRunSelectedProtonToolAsync()
+        {
+            if (SelectedProtonTool == null || !Directory.Exists(DiscoveredGamePathText))
+            {
+                Log("⚠️ [Proton Tools] Select or register a tool .exe first.");
+                return;
+            }
+
+            IsRunningProtonTool = true;
+            var tool = SelectedProtonTool;
+
+            try
+            {
+                             string summary = await ProtonToolRunnerService.RunToolAndCaptureOutputAsync(
+                 tool,
+                 DiscoveredGamePathText,
+                 SelectedGame.SteamAppId,
+                 SelectedGame.GameName,
+                 SelectedProfile?.Name ?? "Base",
+                 msg => Avalonia.Threading.Dispatcher.UIThread.Post(() => Log(msg)));
+
+                Log(summary);
+
+                ModContainerService.SyncDeployedContainers(
+                    DiscoveredGamePathText,
+                    SelectedGame.SteamAppId,
+                    InstalledMods);
+
+                RefreshInstalledModsGrid();
+            }
+            catch (Exception ex)
+            {
+                Log($"❌ [Proton Tool Error] {ex.Message}");
+            }
+            finally
+            {
+                IsRunningProtonTool = false;
+            }
+        }
 
         private void RunConflictCheck()
         {
-            var conflicts = ConflictDetectorService.ScanForConflicts(InstalledMods);
+            var conflicts = ConflictDetectorService.ScanForConflicts(InstalledMods, SelectedGame.SteamAppId);
             if (conflicts.Count == 0)
             {
                 TelemetryLogStreamText += "\n🛡️ [Conflict Radar] Zero overlapping mod files detected.";
