@@ -270,10 +270,23 @@ public static class ModCategoryOrganizerService
 
             if (!cacheFresh)
             {
-                string url = $"https://githubusercontent.com{repoSlug}/v0.21/masterlist.yaml";
-                yamlContent = await SharedHttp.GetStringAsync(url);
-                await File.WriteAllTextAsync(cacheFile, yamlContent);
-                usedOnline = true;
+                string[] branches = { "v0.26", "v0.25", "v0.21", "master" };
+                foreach (var branch in branches)
+                {
+                    try
+                    {
+                        string url = $"https://githubusercontent.com{repoSlug}/{branch}/masterlist.yaml";
+                        string downloaded = await SharedHttp.GetStringAsync(url);
+                        if (!string.IsNullOrWhiteSpace(downloaded) && downloaded.Contains("plugins:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            yamlContent = downloaded;
+                            await File.WriteAllTextAsync(cacheFile, yamlContent);
+                            usedOnline = true;
+                            break;
+                        }
+                    }
+                    catch { }
+                }
             }
             else
             {

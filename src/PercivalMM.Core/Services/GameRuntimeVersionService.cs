@@ -243,9 +243,10 @@ public static class GameRuntimeVersionService
             await File.WriteAllBytesAsync(cachedArchive, downloaded);
         }
 
-        string scriptsStaging = Path.Combine(
-            ModContainerService.GetContainerDirectory(gameInstallPath, "SKSE64 Scripts"),
-            "Data");
+        string skseContainerDir = ModContainerService.GetContainerDirectory(gameInstallPath, "SKSE64 Scripts");
+        string scriptsStaging = Path.Combine(skseContainerDir, "Data");
+        string liveDataDir = Path.Combine(gameInstallPath, "Data");
+        Directory.CreateDirectory(Path.Combine(liveDataDir, "Scripts"));
 
         using var archive = SevenZipArchive.OpenArchive(cachedArchive);
         foreach (var entry in archive.Entries.Where(e => !e.IsDirectory))
@@ -265,13 +266,41 @@ public static class GameRuntimeVersionService
             else if (relPath.StartsWith("Data/", StringComparison.OrdinalIgnoreCase))
             {
                 string inner = relPath.Substring(5);
+                if (inner.StartsWith("scripts/", StringComparison.OrdinalIgnoreCase))
+                    inner = "Scripts/" + inner.Substring(8);
+
                 string destScript = Path.Combine(scriptsStaging, inner);
                 Directory.CreateDirectory(Path.GetDirectoryName(destScript)!);
-                using var es = entry.OpenEntryStream();
-                using var fs = File.Create(destScript);
-                await es.CopyToAsync(fs);
+                using (var es = entry.OpenEntryStream())
+                using (var fs = File.Create(destScript))
+                {
+                    await es.CopyToAsync(fs);
+                }
+
+                string liveScript = Path.Combine(liveDataDir, inner);
+                Directory.CreateDirectory(Path.GetDirectoryName(liveScript)!);
+                File.Copy(destScript, liveScript, overwrite: true);
             }
         }
+
+        // Register SKSE64 Scripts as an enabled Core container so DeployHardlinks never purges SKSE.pex
+        Directory.CreateDirectory(skseContainerDir);
+        string manifestPath = Path.Combine(skseContainerDir, "manifest.json");
+        string skseVerLabel = targetIs161170 ? "2.2.6 (1.6.1170)" : "2.3.1 (1.7.104)";
+        string manifestJson =
+            "{\n" +
+            $"  \"Name\": \"SKSE64 Scripts ({skseVerLabel})\",\n" +
+            "  \"Enabled\": true,\n" +
+            "  \"Tier\": 0,\n" +
+            "  \"LoadOrder\": 0\n" +
+            "}";
+        await File.WriteAllTextAsync(manifestPath, manifestJson);
+
+        // Keep SkyrimSELauncher.exe synced to the active runtime's skse64_loader.exe
+        string activeLoader = Path.Combine(gameInstallPath, "skse64_loader.exe");
+        string launcherExe = Path.Combine(gameInstallPath, "SkyrimSELauncher.exe");
+        if (File.Exists(activeLoader))
+            File.Copy(activeLoader, launcherExe, overwrite: true);
     }
 
     private static void SwapSkseRuntimeDlls(string gameInstallPath, bool targetIs161170)

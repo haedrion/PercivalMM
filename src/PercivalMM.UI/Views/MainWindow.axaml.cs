@@ -329,6 +329,15 @@ public partial class MainWindow : Window
         await dialog.ShowDialog(this);
     }
 
+    private async void OnOpenIniEditorClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm || !Directory.Exists(vm.DiscoveredGamePathText))
+            return;
+
+        var dialog = new IniEditorWindow(vm.DiscoveredGamePathText, vm.SelectedGame.SteamAppId);
+        await dialog.ShowDialog(this);
+    }
+
     private async void OnAddCustomProtonToolClicked(object? sender, RoutedEventArgs e)
     {
         var topLevel = TopLevel.GetTopLevel(this);
@@ -538,6 +547,31 @@ public partial class MainWindow : Window
         finally
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.EndLoading());
+        }
+    }
+
+    private async void OnImportRootEnbOrReshadeClicked(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null || DataContext is not MainWindowViewModel vm) return;
+
+        var archiveFileType = new FilePickerFileType("ENB / ReShade Archives (.zip, .7z, .rar)")
+        {
+            Patterns = new[] { "*.zip", "*.7z", "*.rar" }
+        };
+
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select ENB Binary (enbseries_skyrimse_v*.zip) or ENB / ReShade Preset Archive",
+            AllowMultiple = true,
+            FileTypeFilter = new[] { archiveFileType }
+        });
+
+        if (files == null || files.Count == 0) return;
+
+        foreach (var file in files)
+        {
+            await vm.ImportRootEnbOrReshadeFromPathAsync(file.Path.LocalPath);
         }
     }
 

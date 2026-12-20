@@ -1,0 +1,147 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PercivalMM.UI.Views.IniEditorWindow"
+        Title="PercivalMM — Game &amp; ENB INI Config Editor"
+        Width="780" Height="560"
+        WindowStartupLocation="CenterOwner"
+        Background="#18181f">
+
+    <Grid RowDefinitions="Auto, Auto, *, Auto" Margin="16">
+        <!-- Top File Selector & Path Bar -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto, Auto, Auto, *" Margin="0,0,0,10">
+            <Button x:Name="BtnSkyrimPrefs"
+                    Grid.Column="0"
+                    Content="📄 SkyrimPrefs.ini"
+                    Click="OnSelectFileTabClicked"
+                    Tag="SkyrimPrefs.ini"
+                    Background="#E54E00"
+                    Foreground="White"
+                    FontWeight="Bold"
+                    Padding="10,6"
+                    Margin="0,0,6,0"/>
+            <Button x:Name="BtnSkyrimIni"
+                    Grid.Column="1"
+                    Content="📄 Skyrim.ini"
+                    Click="OnSelectFileTabClicked"
+                    Tag="Skyrim.ini"
+                    Background="#27272a"
+                    Foreground="#e4e4e7"
+                    FontWeight="SemiBold"
+                    Padding="10,6"
+                    Margin="0,0,6,0"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="0,0,10,0">
+                <Button x:Name="BtnEnbLocal"
+                        Content="✨ enblocal.ini"
+                        Click="OnSelectFileTabClicked"
+                        Tag="enblocal.ini"
+                        Background="#27272a"
+                        Foreground="#38bdf8"
+                        FontWeight="SemiBold"
+                        Padding="10,6"/>
+                <Button x:Name="BtnToggleLetterbox"
+                        Content="🎬 Letterbox: OFF"
+                        Click="OnToggleEnbLetterboxClicked"
+                        ToolTip.Tip="Toggle Pi-CHO ENB black letterbox bars ON/OFF in enbeffectpostpass.fx.ini"
+                        Background="#27272a"
+                        BorderBrush="#E54E00"
+                        BorderThickness="1"
+                        Foreground="#fb923c"
+                        FontWeight="Bold"
+                        Padding="10,6"/>
+            </StackPanel>
+            <TextBlock x:Name="TxtActiveFilePath"
+                       Grid.Column="3"
+                       Foreground="#a1a1aa"
+                       FontSize="11"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"/>
+        </Grid>
+
+        <!-- One-Click Display & Resolution Quick Bar (Active for SkyrimPrefs.ini) -->
+        <Border x:Name="DisplayQuickBar"
+                Grid.Row="1"
+                Background="#111115"
+                BorderBrush="#2a2a35"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,7"
+                Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="🖥️ Quick Display:"
+                           Foreground="#fb923c"
+                           FontWeight="Bold"
+                           FontSize="11.5"
+                           VerticalAlignment="Center"/>
+                <Button Content="Fullscreen (1, 0)"
+                        Click="OnSetFullscreenClicked"
+                        Background="#27272a"
+                        BorderBrush="#22c55e"
+                        BorderThickness="1"
+                        Foreground="#86efac"
+                        FontSize="11"
+                        FontWeight="SemiBold"
+                        Padding="8,4"/>
+                <Button Content="Borderless (0, 1)"
+                        Click="OnSetBorderlessClicked"
+                        Background="#27272a"
+                        BorderBrush="#38bdf8"
+                        BorderThickness="1"
+                        Foreground="#38bdf8"
+                        FontSize="11"
+                        FontWeight="SemiBold"
+                        Padding="8,4"/>
+                <Separator Background="#3f3f46" Width="1" Height="18" Margin="4,0"/>
+                <Button Content="1080p" Click="OnSetResolutionClicked" Tag="1920x1080"
+                        Background="#27272a" Foreground="#e4e4e7" FontSize="11" Padding="8,4"/>
+                <Button Content="1440p" Click="OnSetResolutionClicked" Tag="2560x1440"
+                        Background="#27272a" Foreground="#e4e4e7" FontSize="11" Padding="8,4"/>
+                <Button Content="4K" Click="OnSetResolutionClicked" Tag="3840x2160"
+                        Background="#27272a" Foreground="#e4e4e7" FontSize="11" Padding="8,4"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Raw INI Text Editor -->
+        <TextBox x:Name="TxtIniContent"
+                 Grid.Row="2"
+                 AcceptsReturn="True"
+                 AcceptsTab="True"
+                 FontFamily="Courier New, Monospace"
+                 FontSize="12.5"
+                 Background="#09090b"
+                 BorderBrush="#2a2a35"
+                 Foreground="#f5f5f6"
+                 Padding="10"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+
+        <!-- Footer Status & Save / Close Actions -->
+        <Grid Grid.Row="3" ColumnDefinitions="*, Auto, Auto, Auto" Margin="0,10,0,0">
+            <TextBlock x:Name="TxtStatus"
+                       Grid.Column="0"
+                       Foreground="#a7f3d0"
+                       FontSize="11.5"
+                       VerticalAlignment="Center"/>
+            <Button Grid.Column="1"
+                    Content="📂 Open Folder"
+                    Click="OnOpenFolderClicked"
+                    Background="#27272a"
+                    Foreground="#e4e4e7"
+                    Padding="10,6"
+                    Margin="0,0,8,0"/>
+            <Button Grid.Column="2"
+                    Content="💾 Save Changes"
+                    Click="OnSaveClicked"
+                    Background="#E54E00"
+                    Foreground="White"
+                    FontWeight="Bold"
+                    Padding="14,6"
+                    Margin="0,0,8,0"/>
+            <Button Grid.Column="3"
+                    Content="Close"
+                    Click="OnCloseClicked"
+                    Background="#27272a"
+                    Foreground="#e4e4e7"
+                    Padding="12,6"/>
+        </Grid>
+    </Grid>
+</Window>

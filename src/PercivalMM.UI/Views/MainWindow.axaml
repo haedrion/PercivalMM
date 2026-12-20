@@ -172,7 +172,7 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
 
-                    <Grid ColumnDefinitions="*, Auto, Auto">
+                    <Grid ColumnDefinitions="*, Auto, Auto, Auto">
                         <TextBox Grid.Column="0"
                                  Text="{Binding NewProfileName}"
                                  Watermark="New / rename profile..."
@@ -189,15 +189,26 @@
                                 BorderBrush="#3f3f46"
                                 BorderThickness="1"
                                 Foreground="#f5f5f6"
-                                Padding="8,5"/>
+                                Padding="7,5"
+                                Margin="3,0,0,0"/>
                         <Button Grid.Column="2"
+                                Content="📋"
+                                ToolTip.Tip="Clone Selected Profile (type a new name in the box first, or auto-creates '(Copy)')"
+                                Command="{Binding CloneProfileCommand}"
+                                Background="#2a2a35"
+                                BorderBrush="#38bdf8"
+                                BorderThickness="1"
+                                Foreground="#38bdf8"
+                                Padding="7,5"
+                                Margin="3,0,0,0"/>
+                        <Button Grid.Column="3"
                                 Content="🗑️"
-                                ToolTip.Tip="Delete Selected Profile"
+                                ToolTip.Tip="Delete Selected Profile (falls back to Default (Base))"
                                 Command="{Binding DeleteProfileCommand}"
                                 Background="#3f1d24"
                                 Foreground="#fca5a5"
-                                Padding="8,5"/>
-                    
+                                Padding="7,5"
+                                Margin="3,0,0,0"/>
                     </Grid>
                     
                     <Button Content="💾 Save Profile State"
@@ -277,15 +288,16 @@
                             Foreground="#fb923c"
                             FontWeight="SemiBold"
                             Padding="10,8"/>
-                    <Button Content="🔄 Align Mod Versions to Game"
+                    <Button Content="{Binding AlignButtonText}"
                             Command="{Binding AlignModVersionsCommand}"
-                            ToolTip.Tip="Aligns mod manifests, SKSE plugin guards, and game build metadata to your installed game runtime"
+                            IsEnabled="{Binding !IsCheckingUpdates}"
+                            ToolTip.Tip="Aligns mod manifests, SKSE plugin guards, and scans Nexus for files matching your active game runtime"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center"
-                            Background="#27272a"
-                            BorderBrush="#a855f7"
+                            Background="{Binding ActiveRuntimeBackgroundHex}"
+                            BorderBrush="{Binding ActiveRuntimeBorderHex}"
                             BorderThickness="1"
-                            Foreground="#d8b4fe"
+                            Foreground="{Binding ActiveRuntimeForegroundHex}"
                             FontSize="11.5"
                             FontWeight="SemiBold"
                             Padding="10,7"/>
@@ -437,6 +449,16 @@
                                 FontWeight="SemiBold"
                                 Padding="8,4"
                                 ToolTip.Tip="Auto-categorize and group mods using LOOT masterlist rules &amp; file inspection"/>
+                        <Button Content="🧬 Sort Plugins (LOOT)"
+                                Command="{Binding SortPluginsWithLootCommand}"
+                                Background="#27272a"
+                                BorderBrush="#22c55e"
+                                BorderThickness="1"
+                                Foreground="#86efac"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Padding="8,4"
+                                ToolTip.Tip="Fetch latest LOOT masterlist, parse TES4 ESM/ESL/MAST headers, sort Plugins.txt &amp; loadorder.txt, and check for missing masters"/>
                         <Button Content="✅ Enable All"
                                 Command="{Binding ActivateAllCoreModsCommand}"
                                 Background="#27272a"
@@ -516,24 +538,35 @@
                                     FontWeight="Bold"
                                     Padding="10,4"
                                     Margin="0,0,4,0"/>
-                            <Button Grid.Column="3"
-                                    Content="+ .exe"
-                                    Click="OnAddCustomProtonToolClicked"
-                                    ToolTip.Tip="Register a custom Windows .exe modding tool (LOOT, SSEEdit, xLODGen, Nemesis, etc.)"
-                                    Background="#27272a"
-                                    BorderBrush="#3f3f46"
-                                    BorderThickness="1"
-                                    Foreground="#e4e4e7"
-                                    FontSize="11"
-                                    FontWeight="SemiBold"
-                                    Padding="8,4"/>
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4">
+                                <Button Content="+ .exe"
+                                        Click="OnAddCustomProtonToolClicked"
+                                        ToolTip.Tip="Register a custom Windows .exe modding tool (LOOT, SSEEdit, xLODGen, Nemesis, etc.)"
+                                        Background="#27272a"
+                                        BorderBrush="#3f3f46"
+                                        BorderThickness="1"
+                                        Foreground="#e4e4e7"
+                                        FontSize="11"
+                                        FontWeight="SemiBold"
+                                        Padding="8,4"/>
+                                <Button Content="⚙️ INI Config"
+                                        Click="OnOpenIniEditorClicked"
+                                        ToolTip.Tip="Edit SkyrimPrefs.ini (Fullscreen/Resolution), Skyrim.ini, and enblocal.ini directly"
+                                        Background="#27272a"
+                                        BorderBrush="#38bdf8"
+                                        BorderThickness="1"
+                                        Foreground="#38bdf8"
+                                        FontSize="11"
+                                        FontWeight="SemiBold"
+                                        Padding="8,4"/>
+                            </StackPanel>
                         </Grid>
                     </Border>
  
-                    <Border Grid.Row="2" Background="#1a1a22" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="5" Padding="10,8" Margin="0,0,0,10">
+                    <Border Grid.Row="2" Background="#1a1a22" BorderBrush="{Binding ActiveRuntimeBorderHex}" BorderThickness="1" CornerRadius="5" Padding="10,8" Margin="0,0,0,10">
                         <Grid ColumnDefinitions="*, Auto, Auto">
                             <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding DetectedGameRuntimeSummary}" FontSize="11" FontWeight="SemiBold" Foreground="#38bdf8"/>
+                                <TextBlock Text="{Binding DetectedGameRuntimeSummary}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding ActiveRuntimeForegroundHex}"/>
                                 <TextBlock Text="{Binding DiscoveredGamePathText}" FontSize="12" FontWeight="Medium" Foreground="#a7f3d0" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <Button Grid.Column="1"
@@ -541,10 +574,10 @@
                                     IsVisible="{Binding CanSwitchRuntimeVersion}"
                                     Command="{Binding SwitchRuntimeVersionCommand}"
                                     ToolTip.Tip="One-click switch between Skyrim SE 1.6.1170 and 1.7.104 runtimes &amp; SKSE DLLs"
-                                    Background="#27272a"
-                                    BorderBrush="#a855f7"
+                                    Background="{Binding TargetRuntimeBackgroundHex}"
+                                    BorderBrush="{Binding TargetRuntimeBorderHex}"
                                     BorderThickness="1"
-                                    Foreground="#d8b4fe"
+                                    Foreground="{Binding TargetRuntimeForegroundHex}"
                                     FontSize="11"
                                     FontWeight="SemiBold"
                                     Padding="8,4"
@@ -564,6 +597,7 @@
                                     VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
+
 
                     <!-- INSTALLED MOD GRID TABLE -->
                     <Border Grid.Row="3" Background="#09090b" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="6" Padding="8">
@@ -820,21 +854,21 @@
                                                                        FontSize="10"
                                                                        FontWeight="Bold"/>
                                                         </Border>
-                                                        <Border Grid.Column="2"
-                                                                IsVisible="{Binding HasUpdateAvailable}"
-                                                                ToolTip.Tip="{Binding UpdateTooltip}"
-                                                                Background="#121216"
-                                                                BorderBrush="#22c55e"
-                                                                BorderThickness="1"
-                                                                CornerRadius="4"
-                                                                Padding="5,1"
-                                                                Margin="6,0,0,0"
-                                                                VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding UpdateBadgeText}"
-                                                                       Foreground="#4ade80"
-                                                                       FontSize="10"
-                                                                       FontWeight="Bold"/>
-                                                        </Border>
+                                                    <Border Grid.Column="2"
+                                                            IsVisible="{Binding HasUpdateAvailable}"
+                                                            ToolTip.Tip="{Binding UpdateTooltip}"
+                                                            Background="{Binding UpdateBadgeBackgroundHex}"
+                                                            BorderBrush="{Binding UpdateBadgeBorderHex}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding UpdateBadgeText}"
+                                                                   Foreground="{Binding UpdateBadgeForegroundHex}"
+                                                                   FontSize="10"
+                                                                   FontWeight="Bold"/>
+                                                    </Border>
                                                     </Grid>
 
                                                     <TextBlock Grid.Column="3"
@@ -927,29 +961,62 @@
                                    Margin="0,-2,0,0"/>
                     </Border>
 
-                    <!-- TEXTURE / ASSET PACKS TABLE (Row 4 - Orange Border) -->
+                    <!-- UNIFIED [ROOT] ENB & RESHADE MANAGER (Row 5 - Orange Border) -->
                     <Border Grid.Row="5" Background="#09090b" BorderBrush="#E54E00" BorderThickness="1.5" CornerRadius="6" Padding="8">
                         <Grid RowDefinitions="Auto, *">
-                            <!-- Table Column Headers -->
-                            <Grid Grid.Row="0" ColumnDefinitions="65, 60, *, 90, 45" Margin="8,4,8,8">
-                                <TextBlock Grid.Column="0" Text="Active" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
-                                <TextBlock Grid.Column="1" Text="Rank" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
+                            <!-- Table Column Headers + Live Proton DLL Override Status + Import/Vanilla Actions -->
+                            <Grid Grid.Row="0" ColumnDefinitions="65, 60, *, Auto, 118, 45" Margin="8,4,8,8">
+                                <TextBlock Grid.Column="0" Text="Active" FontSize="12" FontWeight="Bold" Foreground="#71717a" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" Text="Rank" FontSize="12" FontWeight="Bold" Foreground="#71717a" VerticalAlignment="Center"/>
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-    <TextBlock Text="Texture / Asset Packs" FontSize="12" FontWeight="Bold" Foreground="#fb923c" VerticalAlignment="Center"/>
-    <Border Background="#18181b"
-            BorderBrush="#3f3f46"
-            BorderThickness="1"
-            CornerRadius="10"
-            Padding="8,1"
-            VerticalAlignment="Center">
-        <TextBlock Text="{Binding AssetModCountText}"
-                   FontSize="10"
-                   FontWeight="SemiBold"
-                   Foreground="#a1a1aa"/>
-    </Border>
-</StackPanel>
-                                <TextBlock Grid.Column="3" Text="Priority" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="Del" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="✨ [Root] ENB &amp; ReShade Manager" FontSize="12" FontWeight="Bold" Foreground="#fb923c" VerticalAlignment="Center"/>
+                                    <Border Background="#18181b"
+                                            BorderBrush="#3f3f46"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="8,1"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding AssetModCountText}"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#a1a1aa"/>
+                                    </Border>
+                                    <Border Background="#141e26"
+                                            BorderBrush="#38bdf8"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="8,1"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ProtonDllOverrideBadgeText}"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#38bdf8"/>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Button Content="✨ + ENB / ReShade"
+                                            Click="OnImportRootEnbOrReshadeClicked"
+                                            ToolTip.Tip="Import ENB binary archive (enbseries_skyrimse_v*.zip) or ENB/ReShade presets (multi-select supported)"
+                                            Background="#27272a"
+                                            BorderBrush="#E54E00"
+                                            BorderThickness="1"
+                                            Foreground="#fb923c"
+                                            FontSize="10.5"
+                                            FontWeight="SemiBold"
+                                            Padding="7,2"/>
+                                    <Button Content="⬜ Vanilla Root"
+                                            Command="{Binding DisableAllRootPresetsCommand}"
+                                            ToolTip.Tip="Disable all ENB/ReShade root layers and revert Proton DLL overrides to vanilla"
+                                            Background="#27272a"
+                                            BorderBrush="#f59e0b"
+                                            BorderThickness="1"
+                                            Foreground="#fcd34d"
+                                            FontSize="10.5"
+                                            FontWeight="SemiBold"
+                                            Padding="7,2"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="4" Text="Priority" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="5" Text="Del" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
 
                             <!-- Scrollable Asset Rows -->
@@ -993,36 +1060,34 @@
                                                         <Border Grid.Column="1"
                                                                 IsVisible="{Binding HasConflicts}"
                                                                 ToolTip.Tip="{Binding ConflictTooltip}"
-                                                                Background="#121216"
-                                                                BorderBrush="{Binding ConflictBadgeColorHex}"
+                                                                Background="#2A1219"
+                                                                BorderBrush="#F43F5E"
                                                                 BorderThickness="1"
                                                                 CornerRadius="4"
                                                                 Padding="5,1"
                                                                 Margin="6,0,0,0"
                                                                 VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding ConflictBadgeText}"
-                                                                       Foreground="{Binding ConflictBadgeColorHex}"
+                                                                       Foreground="#FDA4AF"
                                                                        FontSize="10"
                                                                        FontWeight="Bold"/>
                                                         </Border>
-                                                        <Border Grid.Column="2"
-                                                                IsVisible="{Binding HasUpdateAvailable}"
-                                                                ToolTip.Tip="{Binding UpdateTooltip}"
-                                                                Background="#121216"
-                                                                BorderBrush="#22c55e"
-                                                                BorderThickness="1"
-                                                                CornerRadius="4"
-                                                                Padding="5,1"
-                                                                Margin="6,0,0,0"
-                                                                VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding UpdateBadgeText}"
-                                                                    Foreground="#4ade80"
-                                                                    FontSize="10"
-                                                                    FontWeight="Bold"/>
-                                                        </Border>
-
+                                                    <Border Grid.Column="2"
+                                                            IsVisible="{Binding HasUpdateAvailable}"
+                                                            ToolTip.Tip="{Binding UpdateTooltip}"
+                                                            Background="{Binding UpdateBadgeBackgroundHex}"
+                                                            BorderBrush="{Binding UpdateBadgeBorderHex}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding UpdateBadgeText}"
+                                                                   Foreground="{Binding UpdateBadgeForegroundHex}"
+                                                                   FontSize="10"
+                                                                   FontWeight="Bold"/>
+                                                    </Border>
                                                     </Grid>
-
 
                                                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
                                                         <Button Content="▲"

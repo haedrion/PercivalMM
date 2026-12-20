@@ -10,6 +10,13 @@ namespace PercivalMM.Core.Models
         Assets
     }
 
+    public enum UpdateBadgeTheme
+    {
+        GeneralCyan,
+        Runtime17104Purple,
+        Runtime161170Amber
+    }
+
     public class InstalledModItem : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -134,28 +141,99 @@ namespace PercivalMM.Core.Models
                 {
                     _latestVersion = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(HasUpdateAvailable));
-                    OnPropertyChanged(nameof(UpdateBadgeText));
-                    OnPropertyChanged(nameof(UpdateTooltip));
-
+                    NotifyUpdateBadgeChanged();
                 }
             }
         }
 
+        private bool _forceShowAlignedBadge;
+        public bool ForceShowAlignedBadge
+        {
+            get => _forceShowAlignedBadge;
+            set
+            {
+                if (_forceShowAlignedBadge != value)
+                {
+                    _forceShowAlignedBadge = value;
+                    OnPropertyChanged();
+                    NotifyUpdateBadgeChanged();
+                }
+            }
+        }
+
+        private UpdateBadgeTheme _badgeTheme = UpdateBadgeTheme.GeneralCyan;
+        public UpdateBadgeTheme BadgeTheme
+        {
+            get => _badgeTheme;
+            set
+            {
+                if (_badgeTheme != value)
+                {
+                    _badgeTheme = value;
+                    OnPropertyChanged();
+                    NotifyUpdateBadgeChanged();
+                }
+            }
+        }
+
+        private void NotifyUpdateBadgeChanged()
+        {
+            OnPropertyChanged(nameof(HasUpdateAvailable));
+            OnPropertyChanged(nameof(UpdateBadgeText));
+            OnPropertyChanged(nameof(UpdateTooltip));
+            OnPropertyChanged(nameof(UpdateBadgeBorderHex));
+            OnPropertyChanged(nameof(UpdateBadgeForegroundHex));
+            OnPropertyChanged(nameof(UpdateBadgeBackgroundHex));
+        }
+
         [System.Text.Json.Serialization.JsonIgnore]
         public bool HasUpdateAvailable =>
+            !string.IsNullOrWhiteSpace(LatestVersion) &&
+            (ForceShowAlignedBadge ||
+             (!string.IsNullOrWhiteSpace(InstalledVersion) &&
+              PercivalMM.Core.Services.NexusUpdateService.IsNewerVersion(InstalledVersion, LatestVersion)));
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsDowngradeTarget =>
+            ForceShowAlignedBadge &&
             !string.IsNullOrWhiteSpace(InstalledVersion) &&
             !string.IsNullOrWhiteSpace(LatestVersion) &&
-            PercivalMM.Core.Services.NexusUpdateService.IsNewerVersion(InstalledVersion, LatestVersion);
-      
+            PercivalMM.Core.Services.NexusUpdateService.IsNewerVersion(LatestVersion, InstalledVersion);
+
         [System.Text.Json.Serialization.JsonIgnore]
         public string UpdateBadgeText => HasUpdateAvailable
-            ? $"⬆ {LatestVersion}"
+            ? $"{(IsDowngradeTarget ? "⬇" : "⬆")} {LatestVersion}"
             : string.Empty;
 
         [System.Text.Json.Serialization.JsonIgnore]
+        public string UpdateBadgeBorderHex => BadgeTheme switch
+        {
+            UpdateBadgeTheme.Runtime17104Purple => "#A855F7",
+            UpdateBadgeTheme.Runtime161170Amber => "#F59E0B",
+            _ => "#38BDF8"
+        };
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string UpdateBadgeForegroundHex => BadgeTheme switch
+        {
+            UpdateBadgeTheme.Runtime17104Purple => "#C084FC",
+            UpdateBadgeTheme.Runtime161170Amber => "#FBBF24",
+            _ => "#38BDF8"
+        };
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string UpdateBadgeBackgroundHex => BadgeTheme switch
+        {
+            UpdateBadgeTheme.Runtime17104Purple => "#1E162B",
+            UpdateBadgeTheme.Runtime161170Amber => "#261E12",
+            _ => "#0F293A"
+        };
+
+        [System.Text.Json.Serialization.JsonIgnore]
         public string UpdateTooltip => HasUpdateAvailable
-            ? $"Update available on Nexus! Installed: {InstalledVersion} → Latest: {LatestVersion}"
+            ? (ForceShowAlignedBadge
+                ? $"Runtime-aligned version available on Nexus! Installed: {InstalledVersion ?? "unknown"} → Target Build: {LatestVersion}"
+                : $"Update available on Nexus! Installed: {InstalledVersion} → Latest: {LatestVersion}")
             : string.Empty;
 
         public bool IsSeparator => ItemKind == ModItemKind.Separator;
@@ -332,15 +410,18 @@ namespace PercivalMM.Core.Models
             }
         }
 
-        private string _conflictBadgeColorHex = "#38BDF8";
+        private string _conflictBadgeColorHex = "#F43F5E";
         public string ConflictBadgeColorHex
         {
             get => _conflictBadgeColorHex;
             set
             {
-                if (_conflictBadgeColorHex != value)
+                string mapped = (value == "#F59E0B" || value == "#D97706" || value == "#EAB308" || value == "#38BDF8")
+                    ? "#F43F5E"
+                    : value;
+                if (_conflictBadgeColorHex != mapped)
                 {
-                    _conflictBadgeColorHex = value;
+                    _conflictBadgeColorHex = mapped;
                     OnPropertyChanged();
                 }
             }

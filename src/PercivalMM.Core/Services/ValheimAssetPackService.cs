@@ -1,3 +1,4 @@
+using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -5,8 +6,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PercivalMM.Core.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
 
 namespace PercivalMM.Core.Services;
 
@@ -343,17 +342,20 @@ public class ValheimAssetPackService
                 {
                     try
                     {
-                        var info = Image.Identify(filePath);
-                        if (info == null || (info.Width <= maxDimension && info.Height <= maxDimension))
-                            return;
-
-                        double scale = Math.Min((double)maxDimension / info.Width, (double)maxDimension / info.Height);
-                        int newWidth = Math.Max(4, (int)Math.Round(info.Width * scale));
-                        int newHeight = Math.Max(4, (int)Math.Round(info.Height * scale));
-
-                        using var image = Image.Load(filePath);
-                        image.Mutate(x => x.Resize(newWidth, newHeight, KnownResamplers.Lanczos3));
-                        image.Save(filePath);
+                        using var codec = SKCodec.Create(filePath);
+                        if (codec == null || (codec.Info.Width <= maxDimension && codec.Info.Height <= maxDimension)) return;
+                        double scale = Math.Min((double)maxDimension / codec.Info.Width, (double)maxDimension / codec.Info.Height);
+                        int newWidth = Math.Max(4, (int)Math.Round(codec.Info.Width * scale));
+                        int newHeight = Math.Max(4, (int)Math.Round(codec.Info.Height * scale));
+                        using var srcBitmap = SKBitmap.Decode(filePath);
+                        if (srcBitmap == null) return;
+                        using var resized = srcBitmap.Resize(new SKImageInfo(newWidth, newHeight), new SKSamplingOptions(SKCubicResampler.Mitchell));
+                        if (resized == null) return;
+                        using var img = SKImage.FromBitmap(resized);
+                        var fmt = filePath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || filePath.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png;
+                        using var data = img.Encode(fmt, 92);
+                        using var fs = File.Open(filePath, FileMode.Create, FileAccess.Write);
+                        data.SaveTo(fs);
 
                         Interlocked.Increment(ref resizedCount);
                     }

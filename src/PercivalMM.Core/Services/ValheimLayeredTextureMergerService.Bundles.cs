@@ -7,9 +7,8 @@ using System.Threading.Tasks;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 using AssetsTools.NET.Texture;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using System.Runtime.InteropServices;
+using SkiaSharp;
 
 namespace PercivalMM.Core.Services;
 
@@ -148,11 +147,13 @@ public static partial class ValheimLayeredTextureMergerService
                     int newW = Math.Max(4, ((int)Math.Round(width * scale) / 4) * 4);
                     int newH = Math.Max(4, ((int)Math.Round(height * scale) / 4) * 4);
 
-                    using var img = Image.LoadPixelData<Bgra32>(rawBgra, width, height);
-                    img.Mutate(x => x.Resize(newW, newH, KnownResamplers.Lanczos3));
+                using var srcBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+                Marshal.Copy(rawBgra, 0, srcBitmap.GetPixels(), rawBgra.Length);
 
-                    byte[] resizedBgra = new byte[newW * newH * 4];
-                    img.CopyPixelDataTo(resizedBgra);
+                using var dstBitmap = srcBitmap.Resize(new SKImageInfo(newW, newH, SKColorType.Bgra8888, SKAlphaType.Unpremul), new SKSamplingOptions(SKCubicResampler.Mitchell));
+                byte[] resizedBgra = new byte[newW * newH * 4];
+                if (dstBitmap != null)
+                    Marshal.Copy(dstBitmap.GetPixels(), resizedBgra, 0, resizedBgra.Length);
 
                     texFile.EncodeTextureRaw(resizedBgra, newW, newH, (int)TextureFormat.DXT5);
                     texFile.m_StreamData.offset = 0;

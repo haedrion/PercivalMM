@@ -397,19 +397,171 @@ namespace PercivalMM.Core.Services
                         CreateHardLinkOrSymlink(sourcePath, targetLink);
                 }
             }
-            // Sweep any orphaned SKSE plugin DLLs not owned by an active mod container
-            string sksePluginsDir = Path.Combine(defaultDeployRoot, "SKSE", "Plugins");
-            if (Directory.Exists(sksePluginsDir))
+            // Sweep any orphaned SKSE plugin DLLs case-insensitively (handles Data/SKSE/Plugins and Data/skse/plugins on Linux)
+            if (Directory.Exists(defaultDeployRoot))
             {
-                foreach (var liveDll in Directory.GetFiles(sksePluginsDir, "*.dll", SearchOption.TopDirectoryOnly))
+                var skseDirs = Directory.GetDirectories(defaultDeployRoot)
+                    .Where(d => Path.GetFileName(d).Equals("SKSE", StringComparison.OrdinalIgnoreCase));
+
+                foreach (var skseDir in skseDirs)
                 {
-                    if (!desiredLinks.ContainsKey(liveDll))
-                        try { File.Delete(liveDll); } catch { }
+                    var pluginDirs = Directory.GetDirectories(skseDir)
+                        .Where(d => Path.GetFileName(d).Equals("Plugins", StringComparison.OrdinalIgnoreCase));
+
+                    foreach (var pluginDir in pluginDirs)
+                    {
+                        foreach (var liveDll in Directory.GetFiles(pluginDir, "*.dll", SearchOption.TopDirectoryOnly))
+                        {
+                            if (!desiredLinks.ContainsKey(liveDll))
+                                try { File.Delete(liveDll); } catch { }
+                        }
+                    }
                 }
             }
 
+            // Sweep any orphaned .esp/.esm/.esl plugins in Data/ not owned by an active mod container or vanilla/CC
+            if (gameSteamAppId == "489830" && Directory.Exists(defaultDeployRoot))
+            {
+                var vanillaSkyrimPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm", "_ResourcePack.esl"
+                };
+
+                foreach (var livePlugin in Directory.GetFiles(defaultDeployRoot, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(f => f.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
+                                f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
+                                f.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)))
+                {
+                    string fileName = Path.GetFileName(livePlugin);
+                    if (vanillaSkyrimPlugins.Contains(fileName))
+                        continue;
+
+                    // Official Creation Club plugins start with cc + 6 uppercase/lowercase alphanumeric ID + hyphen (e.g. ccBGSSSE001-Fish.esm)
+                    if (System.Text.RegularExpressions.Regex.IsMatch(fileName, @"^cc[a-z0-9]{6}-", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        continue;
+
+                    if (!desiredLinks.ContainsKey(livePlugin))
+                        try { File.Delete(livePlugin); } catch { }
+                }
+            }
+
+            // Global deployment manifest diffing + Skyrim SE loose-asset & BSA orphan sweep
+            string globalManifestPath = Path.Combine(gameInstallPath, StagingRootName, "deployed_files.json");
+            if (File.Exists(globalManifestPath))
+            {
+                try
+                {
+                    var prevDeployed = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(globalManifestPath));
+                    if (prevDeployed != null)
+                    {
+                        foreach (var oldPath in prevDeployed)
+                        {
+                            if (!desiredLinks.ContainsKey(oldPath))
+                            {
+                                try
+                                {
+                                    if (Directory.Exists(oldPath) && new DirectoryInfo(oldPath).LinkTarget != null)
+                                        Directory.Delete(oldPath, false);
+                                    else if (File.Exists(oldPath))
+                                        File.Delete(oldPath);
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (gameSteamAppId == "489830" && Directory.Exists(defaultDeployRoot))
+            {
+                // Vanilla Skyrim SE ships all assets inside official BSAs—no loose files exist in these folders
+                string[] modOnlyDataFolders =
+                {
+                    "Interface", "Meshes", "Textures", "Sound", "Music",
+                    "Strings", "Seq", "Grass", "ShadersFX", "CalienteTools",
+                    "Nemesis_Engine", "OAR", "DynamicAnimationReplacer"
+                };
+
+                foreach (var folderName in modOnlyDataFolders)
+                {
+                    string folderPath = Path.Combine(defaultDeployRoot, folderName);
+                    if (!Directory.Exists(folderPath)) continue;
+
+                    if (new DirectoryInfo(folderPath).LinkTarget != null)
+                    {
+                        if (!desiredLinks.ContainsKey(folderPath))
+                            try { Directory.Delete(folderPath, false); } catch { }
+                        continue;
+                    }
+
+                    foreach (var liveFile in Directory.EnumerateFiles(folderPath, "*", SearchOption.AllDirectories))
+                    {
+                        if (!desiredLinks.ContainsKey(liveFile) && !IsInsideDesiredDirSymlink(liveFile, desiredLinks))
+                        {
+                            try { File.Delete(liveFile); } catch { }
+                        }
+                    }
+
+                    PruneEmptyDirectories(folderPath);
+                }
+
+                // Sweep orphaned mod .bsa files not belonging to vanilla/CC or active containers
+                foreach (var liveBsa in Directory.GetFiles(defaultDeployRoot, "*.bsa", SearchOption.TopDirectoryOnly))
+                {
+                    string bsaName = Path.GetFileName(liveBsa);
+                    bool isVanillaBsa =
+                        bsaName.StartsWith("Skyrim - ", StringComparison.OrdinalIgnoreCase) ||
+                        bsaName.Equals("Dawnguard.bsa", StringComparison.OrdinalIgnoreCase) ||
+                        bsaName.Equals("HearthFires.bsa", StringComparison.OrdinalIgnoreCase) ||
+                        bsaName.Equals("Dragonborn.bsa", StringComparison.OrdinalIgnoreCase) ||
+                        bsaName.Equals("_ResourcePack.bsa", StringComparison.OrdinalIgnoreCase) ||
+                        System.Text.RegularExpressions.Regex.IsMatch(bsaName, @"^cc[a-z0-9]{6}-", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+                    if (!isVanillaBsa && !desiredLinks.ContainsKey(liveBsa))
+                        try { File.Delete(liveBsa); } catch { }
+                }
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(globalManifestPath)!);
+                File.WriteAllText(globalManifestPath, JsonSerializer.Serialize(desiredLinks.Keys.ToList(), JsonOpts));
+            }
+            catch { }
+
             ProtonEnbService.SyncDllOverridesForGame(gameInstallPath, gameSteamAppId, enableD3d11, enableDxgi);
             return $"Synced {activeContainers.Count} active mod container(s) ({desiredLinks.Count} links).";
+        }
+
+        private static bool IsInsideDesiredDirSymlink(
+            string filePath,
+            Dictionary<string, (string SourcePath, bool IsDir)> desiredLinks)
+        {
+            string? dir = Path.GetDirectoryName(filePath);
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (desiredLinks.TryGetValue(dir, out var entry) && entry.IsDir)
+                    return true;
+                dir = Path.GetDirectoryName(dir);
+            }
+            return false;
+        }
+
+        private static void PruneEmptyDirectories(string rootDir)
+        {
+            if (!Directory.Exists(rootDir)) return;
+            foreach (var subDir in Directory.GetDirectories(rootDir))
+            {
+                if (new DirectoryInfo(subDir).LinkTarget == null)
+                    PruneEmptyDirectories(subDir);
+            }
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(rootDir).Any())
+                    Directory.Delete(rootDir, false);
+            }
+            catch { }
         }
         [DllImport("libc", EntryPoint = "link", SetLastError = true)]
         private static extern int PosixLink(string oldpath, string newpath);

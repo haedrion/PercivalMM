@@ -77,6 +77,27 @@ namespace PercivalMM.UI.ViewModels
             }
         }
 
+        public string ProtonDllOverrideBadgeText
+        {
+            get
+            {
+                var activeRoot = AssetMods.Where(m => !m.IsSeparator && m.IsEnabled).ToList();
+                bool hasEnb = activeRoot.Any(m => m.Name.Contains("ENB", StringComparison.OrdinalIgnoreCase) ||
+                                                  m.Name.Contains("Pi-CHO", StringComparison.OrdinalIgnoreCase) ||
+                                                  m.Name.Contains("Rudy", StringComparison.OrdinalIgnoreCase) ||
+                                                  m.Name.Contains("eisVogel", StringComparison.OrdinalIgnoreCase) ||
+                                                  m.Name.Contains("Magicka", StringComparison.OrdinalIgnoreCase));
+                bool hasReshade = activeRoot.Any(m => m.Name.Contains("ReShade", StringComparison.OrdinalIgnoreCase) ||
+                                                      m.Name.Contains("Mizuna", StringComparison.OrdinalIgnoreCase) ||
+                                                      m.Name.Contains("LUT", StringComparison.OrdinalIgnoreCase));
+
+                if (hasEnb && hasReshade) return "🐧 Proton DLL: d3d11 + dxgi (n,b)";
+                if (hasEnb) return "🐧 Proton DLL: d3d11=n,b";
+                if (hasReshade) return "🐧 Proton DLL: dxgi=n,b";
+                return activeRoot.Count > 0 ? "🐧 Proton DLL: Auto-Synced" : "🐧 Proton DLL: Vanilla";
+            }
+        }
+
         public string TotalModCountText
         {
             get
@@ -92,6 +113,58 @@ namespace PercivalMM.UI.ViewModels
             RaisePropertyChanged(nameof(CoreModCountText));
             RaisePropertyChanged(nameof(AssetModCountText));
             RaisePropertyChanged(nameof(TotalModCountText));
+            RaisePropertyChanged(nameof(ProtonDllOverrideBadgeText));
+        }
+
+        public async Task ImportRootEnbOrReshadeFromPathAsync(string archivePath)
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            BeginLoading();
+            try
+            {
+                var (success, msg) = await ProtonEnbService.ImportRootEnbOrReshadeArchiveAsync(
+                    archivePath,
+                    DiscoveredGamePathText,
+                    SelectedGame.GameName);
+
+                Log(msg);
+                if (success)
+                {
+                    ModContainerService.InvalidateContainerCache();
+                    RefreshInstalledModsGrid();
+                    AutoSaveSelectedProfile();
+                }
+            }
+            finally
+            {
+                EndLoading();
+            }
+        }
+
+        public void DisableAllRootPresets()
+        {
+            int disabled = 0;
+            foreach (var rootMod in AssetMods.Where(m => !m.IsSeparator && m.IsEnabled))
+            {
+                rootMod.IsEnabled = false;
+                disabled++;
+                if (!string.IsNullOrEmpty(rootMod.StagingPath))
+                {
+                    var manifest = ModContainerService.LoadManifest(rootMod.StagingPath);
+                    if (manifest != null)
+                    {
+                        manifest.IsEnabled = false;
+                        ModContainerService.SaveManifest(rootMod.StagingPath, manifest);
+                    }
+                }
+            }
+
+            RaiseModCountsChanged();
+            ScheduleSyncAndSave();
+            Log(disabled > 0
+                ? $"⬜ [Root Manager] Disabled {disabled} active ENB/ReShade layer(s) — reverted to Vanilla Root."
+                : "⬜ [Root Manager] Root is already clean (0 active ENB/ReShade layers).");
         }
         public ObservableCollection<ProtonToolEntry> DetectedProtonTools { get; } = new();
 
@@ -116,6 +189,7 @@ namespace PercivalMM.UI.ViewModels
         private System.Threading.CancellationTokenSource? _syncSaveCts;
         private readonly object _syncLock = new();
         public ObservableCollection<PlaythroughProfile> Profiles { get; } = new();
+        private bool _isRefreshingProfiles;
         private string? _activeProfileName;
         private PlaythroughProfile? _selectedProfile;
         public PlaythroughProfile? SelectedProfile
@@ -123,16 +197,49 @@ namespace PercivalMM.UI.ViewModels
             get => _selectedProfile;
             set
             {
+                if (_isRefreshingProfiles || value == null) return;
                 if (_selectedProfile == value) return;
                 string? previousName = _activeProfileName;
                 _selectedProfile = value;
                 RaisePropertyChanged();
-                if (value != null)
+                ApplySelectedProfile(value, previousName);
+                _activeProfileName = value.Name;
+                SaveLastActiveProfileName(value.Name);
+            }
+        }
+
+        private void SaveLastActiveProfileName(string profileName)
+        {
+            if (string.IsNullOrWhiteSpace(DiscoveredGamePathText) || !Directory.Exists(DiscoveredGamePathText))
+                return;
+
+            try
+            {
+                string stagingDir = Path.Combine(DiscoveredGamePathText, ".percival_staging");
+                Directory.CreateDirectory(stagingDir);
+                File.WriteAllText(Path.Combine(stagingDir, "last_profile.txt"), profileName.Trim());
+            }
+            catch { }
+        }
+
+        private string? LoadLastActiveProfileName()
+        {
+            if (string.IsNullOrWhiteSpace(DiscoveredGamePathText))
+                return null;
+
+            try
+            {
+                string file = Path.Combine(DiscoveredGamePathText, ".percival_staging", "last_profile.txt");
+                if (File.Exists(file))
                 {
-                    ApplySelectedProfile(value, previousName);
-                    _activeProfileName = value.Name;
+                    string saved = File.ReadAllText(file).Trim();
+                    if (!string.IsNullOrWhiteSpace(saved))
+                        return saved;
                 }
             }
+            catch { }
+
+            return null;
         }
 
         private string _newProfileName = string.Empty;
@@ -237,6 +344,7 @@ namespace PercivalMM.UI.ViewModels
         public ICommand LaunchGameCommand { get; }
         public ICommand SwitchModTierCommand { get; }
         public ICommand SaveProfileCommand { get; }
+        public ICommand CloneProfileCommand { get; }
         public ICommand DeleteProfileCommand { get; }
         public ICommand AddCoreSeparatorCommand { get; }
         public ICommand AddBethesdaSectionsCommand { get; }
@@ -248,8 +356,10 @@ namespace PercivalMM.UI.ViewModels
         public ICommand OpenModPageCommand { get; }
         public ICommand CheckUpdatesCommand { get; }
         public ICommand AutoOrganizeCoreModsCommand { get; }
+        public ICommand SortPluginsWithLootCommand { get; }
         public ICommand ActivateAllCoreModsCommand { get; }
         public ICommand DeactivateAllCoreModsCommand { get; }
+        public ICommand DisableAllRootPresetsCommand { get; }
         public ICommand AlignModVersionsCommand { get; }
         public ICommand SwitchRuntimeVersionCommand { get; }
         public ICommand ToggleSteamUpdateLockCommand { get; }
@@ -354,6 +464,7 @@ namespace PercivalMM.UI.ViewModels
             LaunchGameCommand = new RelayCommand(ExecuteLaunchGame);
             SwitchModTierCommand = new RelayCommand<InstalledModItem>(ExecuteSwitchModTier);
             SaveProfileCommand = new RelayCommand(SaveCurrentProfile);
+            CloneProfileCommand = new RelayCommand(CloneSelectedProfile);
             DeleteProfileCommand = new RelayCommand(DeleteSelectedProfile);
             AddCoreSeparatorCommand = new RelayCommand(ExecuteAddCoreSeparator);
             AddBethesdaSectionsCommand = new RelayCommand(ExecuteAddBethesdaSections);
@@ -365,9 +476,11 @@ namespace PercivalMM.UI.ViewModels
             OpenModPageCommand = new RelayCommand<InstalledModItem>(ExecuteOpenModPage);
             CheckUpdatesCommand = new RelayCommand(async () => await ExecuteCheckUpdatesAsync());
             AutoOrganizeCoreModsCommand = new RelayCommand(async () => await ExecuteAutoOrganizeCoreModsAsync());
+            SortPluginsWithLootCommand = new RelayCommand(async () => await ExecuteSortPluginsWithLootAsync());
             ActivateAllCoreModsCommand = new RelayCommand(() => ExecuteSetAllCoreMods(true));
             DeactivateAllCoreModsCommand = new RelayCommand(() => ExecuteSetAllCoreMods(false));
-            AlignModVersionsCommand = new RelayCommand(ExecuteAlignModVersions);
+            DisableAllRootPresetsCommand = new RelayCommand(DisableAllRootPresets);
+            AlignModVersionsCommand = new RelayCommand(async () => await ExecuteAlignModVersionsAsync());
             SwitchRuntimeVersionCommand = new RelayCommand(ExecuteSwitchRuntimeVersion);
             ToggleSteamUpdateLockCommand = new RelayCommand(ExecuteToggleSteamUpdateLock);
             ToggleTelemetryExpandCommand = new RelayCommand(() => IsTelemetryExpanded = !IsTelemetryExpanded);
@@ -547,11 +660,74 @@ namespace PercivalMM.UI.ViewModels
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => EndLoading());
             }
         }
-        private void ExecuteAlignModVersions()
+
+        private async Task ExecuteSortPluginsWithLootAsync()
+        {
+            if (string.IsNullOrWhiteSpace(DiscoveredGamePathText) || !Directory.Exists(DiscoveredGamePathText))
+                return;
+
+            BeginLoading();
+            try
+            {
+                Log($"🧬 [LOOT Sort] Refreshing online LOOT masterlist and sorting Plugins.txt for {SelectedGame.GameName}...");
+                await LootPluginSortService.EnsureMasterlistCachedAsync(DiscoveredGamePathText, SelectedGame.SteamAppId);
+
+                if (ActiveGameDef?.SyncEngine == "SkyrimSE")
+                {
+                    string syncResult = SkyrimConfigSync.SyncLoadOrder(DiscoveredGamePathText, InstalledMods);
+                    Log($"✅ [LOOT Sort] {syncResult}");
+                }
+                else
+                {
+                    SyncActiveGameConfig();
+                    Log($"✅ [LOOT Sort] Synced plugin load order for {SelectedGame.GameName}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"❌ [LOOT Sort Error] {ex.Message}");
+            }
+            finally
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => EndLoading());
+            }
+        }
+
+        private async Task ExecuteAlignModVersionsAsync()
         {
             AutoAlignModVersions = true;
-            Log("🔄 [Version Align] Running full mod manifest, game runtime & SKSE plugin alignment...");
+            Log($"🔄 [Version Align v{_activeGameVersionNumber}] Aligning manifests, SKSE guards, and scanning Nexus for v{_activeGameVersionNumber} builds...");
             TriggerSSDScanCommand.Execute(null);
+
+            if (string.IsNullOrWhiteSpace(NexusApiKey))
+            {
+                Log("⚠️ [Version Align] Authorize Nexus Mods to scan for runtime-specific mod file versions.");
+                return;
+            }
+
+            IsCheckingUpdates = true;
+            BeginLoading();
+            try
+            {
+                var allMods = CoreMods.Concat(AssetMods).Where(m => !m.IsSeparator).ToList();
+                var (checkedCount, alignedFound, rateLimitRemaining) =
+                    await NexusUpdateService.CheckForRuntimeAlignedUpdatesAsync(
+                        allMods,
+                        SelectedGame.GameName,
+                        _activeGameVersionNumber,
+                        NexusApiKey,
+                        Log);
+
+                string rlNote = rateLimitRemaining >= 0 ? $" (API quota remaining: {rateLimitRemaining})" : string.Empty;
+                Log(alignedFound > 0
+                    ? $"✅ [Version Align v{_activeGameVersionNumber}] Checked {checkedCount} mod(s) — {alignedFound} runtime-matched file(s) highlighted!{rlNote}"
+                    : $"✅ [Version Align v{_activeGameVersionNumber}] Checked {checkedCount} mod(s) — all linked mods match v{_activeGameVersionNumber}.{rlNote}");
+            }
+            finally
+            {
+                IsCheckingUpdates = false;
+                EndLoading();
+            }
         }
         private string _detectedGameRuntimeSummary = "Runtime: Scanning...";
         public string DetectedGameRuntimeSummary
@@ -560,7 +736,40 @@ namespace PercivalMM.UI.ViewModels
             set { _detectedGameRuntimeSummary = value; RaisePropertyChanged(); }
         }
 
+        private bool _isRuntime17104 = true;
+        public bool IsRuntime17104
+        {
+            get => _isRuntime17104;
+            set
+            {
+                if (_isRuntime17104 == value) return;
+                _isRuntime17104 = value;
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(ActiveRuntimeForegroundHex));
+                RaisePropertyChanged(nameof(ActiveRuntimeBorderHex));
+                RaisePropertyChanged(nameof(ActiveRuntimeBackgroundHex));
+                RaisePropertyChanged(nameof(TargetRuntimeForegroundHex));
+                RaisePropertyChanged(nameof(TargetRuntimeBorderHex));
+                RaisePropertyChanged(nameof(TargetRuntimeBackgroundHex));
+                RaisePropertyChanged(nameof(AlignButtonText));
+            }
+        }
+
+        // Active Runtime Colors: v1.7.104.0 = Purple (#C084FC / #A855F7), v1.6.1170.0 = Amber/Gold (#FBBF24 / #F59E0B)
+        public string ActiveRuntimeForegroundHex => IsRuntime17104 ? "#C084FC" : "#FBBF24";
+        public string ActiveRuntimeBorderHex => IsRuntime17104 ? "#A855F7" : "#F59E0B";
+        public string ActiveRuntimeBackgroundHex => IsRuntime17104 ? "#1E162B" : "#261E12";
+
+        // Target Runtime Colors (for the "Switch to:" button — previews the runtime you are switching INTO)
+        public string TargetRuntimeForegroundHex => IsRuntime17104 ? "#FBBF24" : "#C084FC";
+        public string TargetRuntimeBorderHex => IsRuntime17104 ? "#F59E0B" : "#A855F7";
+        public string TargetRuntimeBackgroundHex => IsRuntime17104 ? "#261E12" : "#1E162B";
+
+        private string _activeGameVersionNumber = "1.7.104.0";
+        public string AlignButtonText => $"🔄 Align Mod Versions (v{_activeGameVersionNumber})";
+
         private string _steamLockButtonText = "🔓 Lock Updates";
+
         public string SteamLockButtonText
         {
             get => _steamLockButtonText;
@@ -582,22 +791,36 @@ namespace PercivalMM.UI.ViewModels
 
         private void RefreshGameRuntimeBanner()
         {
+            bool persistedOrFsLocked = SteamManifestLockService.EnsurePersistedLockOnStartup(
+                DiscoveredGamePathText,
+                SelectedGame.SteamAppId);
+
             var status = GameRuntimeVersionService.InspectRuntime(
                 DiscoveredGamePathText,
                 SelectedGame.SteamAppId);
 
+            _activeGameVersionNumber = status.GameVersion;
+            IsRuntime17104 = status.GameVersion.StartsWith("1.7", StringComparison.OrdinalIgnoreCase);
+
             DetectedGameRuntimeSummary = $"Runtime: v{status.GameVersion}  |  SKSE: {status.SkseRuntimeVersion}";
-            SteamLockButtonText = status.IsSteamManifestLocked ? "🛡️ Steam Locked" : "🔓 Lock Updates";
+            bool isLocked = persistedOrFsLocked || status.IsSteamManifestLocked;
+            SteamLockButtonText = isLocked ? "🛡️ Steam Locked" : "🔓 Lock Updates";
             CanSwitchRuntimeVersion = status.HasAlternateRuntimeAvailable;
             SwitchRuntimeButtonText = status.AlternateRuntimeLabel;
+            RaisePropertyChanged(nameof(AlignButtonText));
         }
 
         private void ExecuteToggleSteamUpdateLock()
         {
-            GameRuntimeVersionService.ToggleSteamUpdateLock(
+            bool currentlyLocked = SteamManifestLockService.GetDesiredLockState(DiscoveredGamePathText) ||
+                                   SteamManifestLockService.IsManifestReadOnly(DiscoveredGamePathText, SelectedGame.SteamAppId);
+
+            var (_, msg) = SteamManifestLockService.SetManifestLock(
                 DiscoveredGamePathText,
                 SelectedGame.SteamAppId,
-                out string msg);
+                lockUpdates: !currentlyLocked,
+                persistPreference: true);
+
             Log(msg);
             RefreshGameRuntimeBanner();
         }
@@ -624,9 +847,49 @@ namespace PercivalMM.UI.ViewModels
             }
         }
 
+        private sealed record SavedUpdateBadgeState(
+            string? LatestVersion,
+            UpdateBadgeTheme BadgeTheme,
+            bool ForceShowAlignedBadge);
+
+        public void ClearModUpdateBadge(string? nexusModId, string? stagingPath = null, string? archiveFileName = null)
+        {
+            int? parsedModId = int.TryParse(nexusModId, out int idVal) && idVal > 0 ? idVal : null;
+            string? baseTitle = !string.IsNullOrWhiteSpace(archiveFileName)
+                ? ModContainerService.ExtractBaseModTitle(archiveFileName)
+                : null;
+
+            foreach (var m in CoreMods.Concat(AssetMods))
+            {
+                if (m.IsSeparator) continue;
+
+                bool matchById = parsedModId.HasValue && m.NexusModId == parsedModId;
+                bool matchByPath = !string.IsNullOrEmpty(stagingPath) &&
+                                   string.Equals(m.StagingPath, stagingPath, StringComparison.OrdinalIgnoreCase);
+                bool matchByTitle = !string.IsNullOrWhiteSpace(baseTitle) &&
+                                    string.Equals(
+                                        ModContainerService.ExtractBaseModTitle(m.Name),
+                                        baseTitle,
+                                        StringComparison.OrdinalIgnoreCase);
+
+                if (matchById || matchByPath || matchByTitle)
+                {
+                    m.ForceShowAlignedBadge = false;
+                    m.LatestVersion = null;
+                }
+            }
+        }
+
         public void RefreshInstalledModsGrid()
         {
             if (!Directory.Exists(DiscoveredGamePathText)) return;
+
+            var preservedBadges = CoreMods.Concat(AssetMods)
+                .Where(m => !m.IsSeparator && !string.IsNullOrEmpty(m.StagingPath) && m.HasUpdateAvailable)
+                .ToDictionary(
+                    m => m.StagingPath!,
+                    m => new SavedUpdateBadgeState(m.LatestVersion, m.BadgeTheme, m.ForceShowAlignedBadge),
+                    StringComparer.OrdinalIgnoreCase);
 
             CoreMods.Clear();
             AssetMods.Clear();
@@ -711,6 +974,13 @@ namespace PercivalMM.UI.ViewModels
                                 !string.IsNullOrWhiteSpace(manifest.DisplayName) ? manifest.DisplayName : Path.GetFileName(entry.Dir)),
                         InstalledAtUtc = manifest.InstalledAtUtc ?? Directory.GetCreationTimeUtc(entry.Dir)
                     };
+
+                    if (preservedBadges.TryGetValue(entry.Dir, out var savedBadge))
+                    {
+                        item.BadgeTheme = savedBadge.BadgeTheme;
+                        item.ForceShowAlignedBadge = savedBadge.ForceShowAlignedBadge;
+                        item.LatestVersion = savedBadge.LatestVersion;
+                    }
 
                     if (tier == ModTier.Assets)
                         AssetMods.Add(item);
@@ -1347,39 +1617,76 @@ namespace PercivalMM.UI.ViewModels
             return proceed;
         }
 
+        private PlaythroughProfile EnsureDefaultBaseProfileExists()
+        {
+            var existingBase = Profiles.FirstOrDefault(p =>
+                p.Name.Equals("Base", StringComparison.OrdinalIgnoreCase));
+
+            if (existingBase != null)
+                return existingBase;
+
+            var baseProfile = _profileService.CaptureCurrentState(
+                "Base",
+                SelectedGame.GameName,
+                CoreMods,
+                AssetMods);
+
+            if (SelectedGame.SteamAppId == "489830")
+            {
+                foreach (var entry in baseProfile.Mods)
+                {
+                    bool isFoundation =
+                        entry.Name.Contains("Unofficial Skyrim Special Edition Patch", StringComparison.OrdinalIgnoreCase) ||
+                        entry.Name.Contains("SKSE64 Scripts", StringComparison.OrdinalIgnoreCase) ||
+                        entry.Name.Contains("Address Library", StringComparison.OrdinalIgnoreCase);
+                    entry.IsEnabled = isFoundation;
+                }
+
+                foreach (var asset in baseProfile.AssetPacks)
+                    asset.IsEnabled = false;
+            }
+
+            _profileService.SaveProfile(DiscoveredGamePathText, baseProfile);
+            Profiles.Insert(0, baseProfile);
+            return baseProfile;
+        }
+
         public void RefreshProfiles()
         {
             if (!Directory.Exists(DiscoveredGamePathText)) return;
 
-            var loaded = _profileService.LoadProfiles(DiscoveredGamePathText, SelectedGame.GameName);
-            Profiles.Clear();
-            foreach (var p in loaded)
-                Profiles.Add(p);
-
-            if (Profiles.Count == 0)
+            _isRefreshingProfiles = true;
+            try
             {
-                var defaultProfile = _profileService.CaptureCurrentState(
-                    "Default Playthrough",
-                    SelectedGame.GameName,
-                    CoreMods,
-                    AssetMods);
-                _profileService.SaveProfile(DiscoveredGamePathText, defaultProfile);
-                Profiles.Add(defaultProfile);
+                string? previousProfileName = _activeProfileName ?? _selectedProfile?.Name ?? LoadLastActiveProfileName();
+
+                var loaded = _profileService.LoadProfiles(DiscoveredGamePathText, SelectedGame.GameName);
+                Profiles.Clear();
+                foreach (var p in loaded)
+                    Profiles.Add(p);
+
+                var defaultBase = EnsureDefaultBaseProfileExists();
+
+                var preserved = !string.IsNullOrWhiteSpace(previousProfileName)
+                    ? Profiles.FirstOrDefault(p => p.Name.Equals(previousProfileName, StringComparison.OrdinalIgnoreCase))
+                    : null;
+
+                _selectedProfile = preserved ?? defaultBase;
+                _activeProfileName = _selectedProfile?.Name;
+
+                if (_selectedProfile != null)
+                    SaveLastActiveProfileName(_selectedProfile.Name);
+
+                if (_selectedProfile != null && !_isApplyingProfile)
+                {
+                    ApplySelectedProfile(_selectedProfile, previousProfileName);
+                }
+            }
+            finally
+            {
+                _isRefreshingProfiles = false;
             }
 
-            string? previousProfileName = _activeProfileName;
-            var preserved = !string.IsNullOrWhiteSpace(previousProfileName)
-                ? Profiles.FirstOrDefault(p => p.Name.Equals(previousProfileName, StringComparison.OrdinalIgnoreCase))
-                : null;
-
-            _selectedProfile = preserved ?? Profiles.FirstOrDefault();
-            _activeProfileName = _selectedProfile?.Name;
-            if (_selectedProfile != null &&
-                !string.Equals(previousProfileName, _selectedProfile.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                SaveProfileIsolationService.SwitchProfileSaves(
-                    DiscoveredGamePathText, SelectedGame.SteamAppId, previousProfileName, _selectedProfile.Name);
-            }
             RaisePropertyChanged(nameof(SelectedProfile));
         }
 
@@ -1391,6 +1698,16 @@ namespace PercivalMM.UI.ViewModels
             if (!isCreatingNew && SelectedProfile == null)
             {
                 Log("⚠️ [Profiles] Select an existing profile or type a new profile name first.");
+                return;
+            }
+
+            if (SelectedProfile != null &&
+                SelectedProfile.Name.Equals("Base", StringComparison.OrdinalIgnoreCase) &&
+                (!isCreatingNew || NewProfileName.Trim().Equals("Base", StringComparison.OrdinalIgnoreCase)))
+            {
+                Log("🛡️ [Profiles] 'Base' is read-only and cannot be overwritten. Creating a clone instead...");
+                NewProfileName = string.Empty;
+                CloneSelectedProfile();
                 return;
             }
 
@@ -1423,27 +1740,78 @@ namespace PercivalMM.UI.ViewModels
 
             Log($"💾 [Profiles] Saved state to '{captured.Name}'.");
         }
-             public void DeleteSelectedProfile()
-     {
-         if (!Directory.Exists(DiscoveredGamePathText) || SelectedProfile == null || Profiles.Count <= 1)
-             return;
 
-         string deletedName = SelectedProfile.Name;
-         string deletedId = SelectedProfile.Id;
-         _profileService.DeleteProfile(DiscoveredGamePathText, SelectedProfile);
-        SaveProfileIsolationService.DeleteProfileSaveVault(DiscoveredGamePathText, deletedName);
-         RefreshProfiles();
-         if (_selectedProfile != null)
-             ApplySelectedProfile(_selectedProfile);
+        public void CloneSelectedProfile()
+        {
+            if (!Directory.Exists(DiscoveredGamePathText)) return;
 
-         Log($"🗑️ [Profiles] Deleted profile '{deletedName}'.");
-     }
+            string sourceName = SelectedProfile?.Name ?? "Default (Base)";
+            string cloneName = !string.IsNullOrWhiteSpace(NewProfileName)
+                ? NewProfileName.Trim()
+                : $"{sourceName} (Copy)";
+
+            int suffix = 2;
+            string baseCloneName = cloneName;
+            while (Profiles.Any(p => p.Name.Equals(cloneName, StringComparison.OrdinalIgnoreCase)))
+            {
+                cloneName = $"{baseCloneName} #{suffix++}";
+            }
+
+            var cloned = _profileService.CaptureCurrentState(
+                cloneName,
+                SelectedGame.GameName,
+                CoreMods,
+                AssetMods,
+                existingId: null);
+
+            _profileService.SaveProfile(DiscoveredGamePathText, cloned);
+            NewProfileName = string.Empty;
+
+            _isApplyingProfile = true;
+            try
+            {
+                RefreshProfiles();
+                _selectedProfile = Profiles.FirstOrDefault(p => p.Id == cloned.Id);
+                _activeProfileName = cloned.Name;
+                RaisePropertyChanged(nameof(SelectedProfile));
+            }
+            finally
+            {
+                _isApplyingProfile = false;
+            }
+
+            Log($"📋 [Profiles] Cloned '{sourceName}' -> '{cloned.Name}' for safe testing.");
+        }
+
+        public void DeleteSelectedProfile()
+        {
+            if (!Directory.Exists(DiscoveredGamePathText) || SelectedProfile == null)
+                return;
+
+            if (SelectedProfile.Name.Equals("Base", StringComparison.OrdinalIgnoreCase))
+            {
+                Log("🛡️ [Profiles] 'Base' is protected and cannot be deleted.");
+                return;
+            }
+
+            string deletedName = SelectedProfile.Name;
+            _profileService.DeleteProfile(DiscoveredGamePathText, SelectedProfile);
+            SaveProfileIsolationService.DeleteProfileSaveVault(DiscoveredGamePathText, deletedName);
+
+            _activeProfileName = "Base";
+            RefreshProfiles();
+            if (_selectedProfile != null)
+                ApplySelectedProfile(_selectedProfile);
+
+            Log($"🗑️ [Profiles] Deleted '{deletedName}' and fell back to '{_selectedProfile?.Name}'.");
+        }
 
         private bool _isApplyingProfile;
 
         private void AutoSaveSelectedProfile()
         {
             if (_isApplyingProfile || SelectedProfile == null || !Directory.Exists(DiscoveredGamePathText)) return;
+            if (SelectedProfile.Name.Equals("Base", StringComparison.OrdinalIgnoreCase)) return;
 
             var updated = _profileService.CaptureCurrentState(
                 SelectedProfile.Name,
@@ -1472,6 +1840,7 @@ namespace PercivalMM.UI.ViewModels
              Log(saveMsg);
 
              _profileService.ApplyProfileToLists(profile, CoreMods, AssetMods);
+             EnforceSkyrimCoreFoundation();
 
              foreach (var mod in CoreMods.Concat(AssetMods))
              {
@@ -1600,6 +1969,7 @@ namespace PercivalMM.UI.ViewModels
                 try
                 {
                     await ModInstaller.InstallZipModAsync(archivePath, DiscoveredGamePathText, matchedGame.GameName);
+                    ClearModUpdateBadge(req.ModId, archiveFileName: Path.GetFileName(archivePath));
                     RefreshInstalledModsGrid();
                     AutoSaveSelectedProfile();
                     Log($"🎉 [Nexus NXM] Installed '{Path.GetFileName(archivePath)}' for {matchedGame.GameName}.");
@@ -2118,12 +2488,12 @@ namespace PercivalMM.UI.ViewModels
 
                 Log(summary);
 
-                ModContainerService.SyncDeployedContainers(
-                    DiscoveredGamePathText,
-                    SelectedGame.SteamAppId,
-                    InstalledMods);
-
                 RefreshInstalledModsGrid();
+                if (SelectedProfile != null)
+                {
+                    ApplySelectedProfile(SelectedProfile, SelectedProfile.Name);
+                    AutoSaveSelectedProfile();
+                }
             }
             catch (Exception ex)
             {

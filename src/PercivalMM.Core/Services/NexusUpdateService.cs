@@ -16,6 +16,7 @@ namespace PercivalMM.Core.Services
         };
 
         public static async Task<(int checkedCount, int updatesFound, int rateLimitRemaining)> CheckForUpdatesAsync(
+
             IEnumerable<InstalledModItem> mods,
             string gameNameOrAppId,
             string apiKey,
@@ -77,6 +78,8 @@ namespace PercivalMM.Core.Services
                         if (!string.IsNullOrWhiteSpace(latestVer))
                         {
                             checkedCount++;
+                            mod.ForceShowAlignedBadge = false;
+                            mod.BadgeTheme = UpdateBadgeTheme.GeneralCyan;
                             mod.LatestVersion = latestVer;
 
                             if (string.IsNullOrWhiteSpace(mod.InstalledVersion))
@@ -107,6 +110,118 @@ namespace PercivalMM.Core.Services
             }
 
             return (checkedCount, updatesFound, rateLimitRemaining);
+        }
+        public static async Task<(int checkedCount, int alignedUpdatesFound, int rateLimitRemaining)> CheckForRuntimeAlignedUpdatesAsync(
+            IEnumerable<InstalledModItem> mods,
+            string gameNameOrAppId,
+            string targetRuntimeVersion,
+            string apiKey,
+            Action<string>? log = null)
+        {
+            string? gameSlug = ModContainerService.GetNexusGameSlug(gameNameOrAppId);
+            if (string.IsNullOrWhiteSpace(gameSlug) || string.IsNullOrWhiteSpace(apiKey))
+                return (0, 0, -1);
+
+            bool is17104 = targetRuntimeVersion.StartsWith("1.7", StringComparison.OrdinalIgnoreCase);
+            var activeTheme = is17104
+                ? UpdateBadgeTheme.Runtime17104Purple
+                : UpdateBadgeTheme.Runtime161170Amber;
+
+            // Keywords that identify files built for the active runtime
+            string[] targetTokens = is17104
+                ? new[] { "1.7.104", "1_7_104", "1.7+", "1.7" }
+                : new[] { "1.6.1170", "1_6_1170", "1170", "1.6.x" };
+
+            int checkedCount = 0;
+            int alignedUpdatesFound = 0;
+            int rateLimitRemaining = -1;
+
+            foreach (var mod in mods)
+            {
+                if (mod.IsSeparator || !mod.NexusModId.HasValue || mod.NexusModId.Value <= 0)
+                    continue;
+
+                try
+                {
+                    string endpoint = "https://api." + "nexusmods.com" + $"/v1/games/{gameSlug}/mods/{mod.NexusModId.Value}/files.json?category=main,update";
+                    using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+                    req.Headers.TryAddWithoutValidation("apikey", apiKey.Trim());
+                    req.Headers.TryAddWithoutValidation("Application-Name", "PercivalMM");
+                    req.Headers.TryAddWithoutValidation("Application-Version", "1.0.0");
+
+                    using var resp = await Http.SendAsync(req);
+
+                    if (resp.Headers.TryGetValues("X-RL-Daily-Remaining", out var remVals))
+                    {
+                        foreach (var v in remVals)
+                            if (int.TryParse(v, out int rem)) rateLimitRemaining = rem;
+                    }
+
+                    if (!resp.IsSuccessStatusCode) continue;
+
+                    string json = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(json);
+
+                    if (!doc.RootElement.TryGetProperty("files", out var filesArray) ||
+                        filesArray.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    checkedCount++;
+
+                    string? bestRuntimeVersion = null;
+                    int bestFileId = 0;
+
+                    foreach (var file in filesArray.EnumerateArray())
+                    {
+                        string name = file.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        string desc = file.TryGetProperty("description", out var d) ? d.GetString() ?? "" : "";
+                        string ver = file.TryGetProperty("version", out var v) ? v.GetString()?.Trim() ?? "" : "";
+                        int fileId = file.TryGetProperty("file_id", out var id) ? id.GetInt32() : 0;
+
+                        if (string.IsNullOrWhiteSpace(ver)) continue;
+
+                        string haystack = $"{name} {desc}";
+                        bool matchesTargetRuntime = false;
+                        foreach (var token in targetTokens)
+                        {
+                            if (haystack.Contains(token, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matchesTargetRuntime = true;
+                                break;
+                            }
+                        }
+
+                        if (matchesTargetRuntime && fileId > bestFileId)
+                        {
+                            bestFileId = fileId;
+                            bestRuntimeVersion = ver;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(bestRuntimeVersion))
+                    {
+                        bool differsFromInstalled = !string.Equals(
+                            mod.InstalledVersion?.Trim(),
+                            bestRuntimeVersion,
+                            StringComparison.OrdinalIgnoreCase);
+
+                        if (differsFromInstalled)
+                        {
+                            mod.BadgeTheme = activeTheme;
+                            mod.ForceShowAlignedBadge = true;
+                            mod.LatestVersion = bestRuntimeVersion;
+                            alignedUpdatesFound++;
+                            log?.Invoke($"🎯 [Runtime Align v{targetRuntimeVersion}] '{mod.Name}': {mod.InstalledVersion ?? "?"} → {bestRuntimeVersion}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke($"⚠️ [Runtime Align] Error checking '{mod.Name}': {ex.Message}");
+                }
+            }
+
+            return (checkedCount, alignedUpdatesFound, rateLimitRemaining);
         }
 
         public static bool IsNewerVersion(string? installedRaw, string? latestRaw)

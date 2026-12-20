@@ -37,86 +37,71 @@ namespace PercivalMM.Core.Services
                 .ToList();
 
             var pluginState = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            var orderedModPlugins = new List<string>();
+            var pluginSourcePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var initialPlugins = new List<string>();
 
+            // 1. Official base masters first
+            string liveDataDir = Path.Combine(gameInstallPath, "Data");
+            if (Directory.Exists(liveDataDir))
+            {
+                foreach (var master in OfficialBaseMasters)
+                {
+                    string matchPath = Directory.GetFiles(liveDataDir, master, SearchOption.TopDirectoryOnly).FirstOrDefault() ?? string.Empty;
+                    if (!string.IsNullOrEmpty(matchPath))
+                    {
+                        string matchName = Path.GetFileName(matchPath);
+                        initialPlugins.Add(matchName);
+                        pluginState[matchName] = true;
+                        pluginSourcePaths[matchName] = matchPath;
+                    }
+                }
+            }
+
+            // 2. Staged mod container plugins in ascending Priority order
             foreach (var container in orderedContainers)
             {
                 string dataDir = Path.Combine(container.StagingPath!, "Data");
                 if (!Directory.Exists(dataDir)) continue;
 
                 var pluginsInContainer = Directory.GetFiles(dataDir, "*.*", SearchOption.TopDirectoryOnly)
-                    .Select(Path.GetFileName)
-                    .Where(f => !string.IsNullOrEmpty(f) && IsPluginFile(f!))
-                    .OrderBy(f => GetPluginExtensionWeight(f!))
-                    .ThenBy(f => f, StringComparer.OrdinalIgnoreCase);
+                    .Where(f => IsPluginFile(Path.GetFileName(f)))
+                    .OrderBy(f => GetPluginExtensionWeight(Path.GetFileName(f)))
+                    .ThenBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase);
 
-                foreach (var plugin in pluginsInContainer)
+                foreach (var fullPath in pluginsInContainer)
                 {
-                    if (!pluginState.ContainsKey(plugin!))
-                    {
-                        orderedModPlugins.Add(plugin!);
-                    }
-                    // Later container in priority order overrides enabled state if duplicate plugin exists
-                    pluginState[plugin!] = container.IsEnabled;
+                    string plugin = Path.GetFileName(fullPath);
+                    if (!pluginState.ContainsKey(plugin))
+                        initialPlugins.Add(plugin);
+
+                    pluginState[plugin] = container.IsEnabled;
+                    pluginSourcePaths[plugin] = fullPath;
                 }
             }
 
-            // 2. Also include any loose plugins sitting directly in Data/ (vanilla, Creation Club, or manual)
-            string liveDataDir = Path.Combine(gameInstallPath, "Data");
-            var loosePlugins = new List<string>();
+            // 3. Any loose / Creation Club plugins directly in Data/
             if (Directory.Exists(liveDataDir))
             {
-                foreach (var file in Directory.GetFiles(liveDataDir, "*.*", SearchOption.TopDirectoryOnly))
+                foreach (var file in Directory.GetFiles(liveDataDir, "*.*", SearchOption.TopDirectoryOnly).OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
                 {
                     string name = Path.GetFileName(file);
                     if (!IsPluginFile(name)) continue;
-                    if (OfficialBaseMasters.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
                     if (pluginState.ContainsKey(name)) continue;
 
-                    loosePlugins.Add(name);
+                    initialPlugins.Add(name);
                     pluginState[name] = true;
+                    pluginSourcePaths[name] = file;
                 }
             }
 
-            // 3. Build canonical load order: Base Masters -> Creation Club (cc*) -> Loose -> Ordered Mod Plugins
-            var finalLoadOrder = new List<string>();
+            // 4. Run LOOT Masterlist + TES4 Binary Topological Sort
+            var lootReport = LootPluginSortService.SortSkyrimPlugins(
+                gameInstallPath,
+                pluginSourcePaths,
+                initialPlugins,
+                pluginState);
 
-            if (Directory.Exists(liveDataDir))
-            {
-                foreach (var master in OfficialBaseMasters)
-                {
-                    string match = Directory.GetFiles(liveDataDir, master, SearchOption.TopDirectoryOnly)
-                        .Select(Path.GetFileName)
-                        .FirstOrDefault() ?? string.Empty;
-                    if (!string.IsNullOrEmpty(match))
-                        finalLoadOrder.Add(match);
-                }
-            }
-
-            var ccPlugins = loosePlugins
-                .Where(p => p.StartsWith("cc", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var otherLoose = loosePlugins
-                .Except(ccPlugins, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(p => GetPluginExtensionWeight(p))
-                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            finalLoadOrder.AddRange(ccPlugins);
-            finalLoadOrder.AddRange(otherLoose);
-
-            // ESM/ESL masters from mods load before ESP plugins
-            var modMasters = orderedModPlugins
-                .Where(p => p.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".esl", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            var modEsps = orderedModPlugins
-                .Where(p => p.EndsWith(".esp", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            finalLoadOrder.AddRange(modMasters);
-            finalLoadOrder.AddRange(modEsps);
+            var finalLoadOrder = lootReport.SortedPlugins;
 
             // 4. Write Plugins.txt (*-prefixed for enabled non-base plugins) and loadorder.txt
             var pluginsTxtLines = new List<string> { "# Automatically generated by Percival Mod Manager (PercivalMM)" };
@@ -151,7 +136,14 @@ namespace PercivalMM.Core.Services
             File.WriteAllText(pluginsTxtPath, string.Join("\r\n", pluginsTxtLines) + "\r\n");
             File.WriteAllText(loadOrderTxtPath, string.Join("\r\n", loadOrderLines) + "\r\n");
 
-            return $"Synced {activeCount} active plugin(s) ({finalLoadOrder.Count} total) -> {pluginsTxtPath}";
+            string lootTag = lootReport.UsedMasterlist
+                ? $"LOOT sorted ({lootReport.MasterlistRulesApplied} rules)"
+                : "TES4 sorted";
+            string warnBlock = lootReport.MissingMasterWarnings.Count > 0
+                ? "\n" + string.Join("\n", lootReport.MissingMasterWarnings)
+                : string.Empty;
+
+            return $"Synced {activeCount} active plugin(s) ({finalLoadOrder.Count} total, {lootTag}) -> {pluginsTxtPath}{warnBlock}";
         }
 
         private static bool IsPluginFile(string fileName) =>
