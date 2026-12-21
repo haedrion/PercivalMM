@@ -72,10 +72,17 @@ namespace PercivalMM.Core.Services
                 {
                     string plugin = Path.GetFileName(fullPath);
                     if (!pluginState.ContainsKey(plugin))
+                    {
                         initialPlugins.Add(plugin);
+                        pluginState[plugin] = container.IsEnabled;
+                    }
+                    else if (container.IsEnabled)
+                    {
+                        pluginState[plugin] = true;
+                    }
 
-                    pluginState[plugin] = container.IsEnabled;
-                    pluginSourcePaths[plugin] = fullPath;
+                    if (container.IsEnabled || !pluginSourcePaths.ContainsKey(plugin))
+                        pluginSourcePaths[plugin] = fullPath;
                 }
             }
 
@@ -115,7 +122,8 @@ namespace PercivalMM.Core.Services
                     plugin.Equals("Marketplace.esm", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                bool isEnabled = pluginState.TryGetValue(plugin, out bool enabled) && enabled;
+                bool isEnabled = pluginState.TryGetValue(plugin, out bool enabled) && enabled &&
+                                 !lootReport.AutoDisabledPlugins.Contains(plugin);
                 if (isEnabled)
                 {
                     pluginsTxtLines.Add($"*{plugin}");

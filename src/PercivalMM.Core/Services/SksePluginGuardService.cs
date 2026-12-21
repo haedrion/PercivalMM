@@ -478,6 +478,9 @@ namespace PercivalMM.Core.Services
                 if (namesOff < 0 || ordinalsOff < 0 || funcsOff < 0)
                     return false;
 
+                bool hasVersionStruct = false;
+                bool hasLegacyQueryOnly = false;
+
                 for (uint i = 0; i < numNames; i++)
                 {
                     uint nameRva = BitConverter.ToUInt32(
@@ -490,7 +493,12 @@ namespace PercivalMM.Core.Services
                     string exportName = System.Text.Encoding.ASCII.GetString(
                         bytes, nameFileOff, end - nameFileOff);
 
+                    if (exportName == "SKSEPlugin_Query")
+                        hasLegacyQueryOnly = true;
+
                     if (exportName == "SKSEPlugin_Version")
+                    {
+                        hasVersionStruct = true;
                     {
                         ushort ordinal = BitConverter.ToUInt16(
                             bytes, ordinalsOff + (int)(i * 2));
@@ -558,11 +566,36 @@ namespace PercivalMM.Core.Services
                             return true;
                         }
                     }
+                    }
+                }
+
+                if (hasLegacyQueryOnly && !hasVersionStruct)
+                {
+                    targetVersionsSummary = "Legacy pre-AE SKSEPlugin_Query (1.5.97 / LE only)";
+                    return true;
                 }
             }
             catch { }
 
             return false;
         }
+
+        public static bool TryDiagnoseIncompatibleDll(
+            string dllPath,
+            uint currentGamePacked,
+            string activeRuntimeVersion,
+            out string reason)
+        {
+            reason = string.Empty;
+            if (TryInspectOrPatchPeSkseVersion(dllPath, currentGamePacked, applyPatch: false, out string summary))
+            {
+                reason = summary.StartsWith("Legacy", StringComparison.OrdinalIgnoreCase)
+                    ? summary
+                    : $"compiled for {summary}, active runtime is v{activeRuntimeVersion}";
+                return true;
+            }
+            return false;
+        }
     }
 }
+

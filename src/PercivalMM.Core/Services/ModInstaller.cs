@@ -28,6 +28,7 @@ namespace PercivalMM.Core.Services
                 return;
             }
 
+            string cachedArchivePath = CacheArchiveForFomodRerun(archivePath, targetGameRootDirectory);
             string workingBaseDir = Path.GetDirectoryName(archivePath) ?? Path.GetTempPath();
             string tempExtractionPath = Path.Combine(workingBaseDir, "PercivalMM_Temp_" + Guid.NewGuid().ToString());
             Directory.CreateDirectory(tempExtractionPath);
@@ -135,7 +136,8 @@ namespace PercivalMM.Core.Services
                         nexusModId: resolvedFomodId,
                         nexusFileId: dlMeta?.FileId,
                         modPageUrl: resolvedFomodUrl,
-                        installedVersion: resolvedFomodVer);
+                        installedVersion: resolvedFomodVer,
+                        sourceArchivePath: cachedArchivePath);
 
                     Console.WriteLine($"🧙 [FOMOD] Installed '{displayName}' ({stagedCount} file(s), Tier: {tier}).");
                     return;
@@ -204,6 +206,88 @@ namespace PercivalMM.Core.Services
 
             return string.Empty;
         }
+        public static string CacheArchiveForFomodRerun(string archivePath, string targetGameRootDirectory)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(targetGameRootDirectory) || !Directory.Exists(targetGameRootDirectory))
+                    return archivePath;
+
+                string archivesDir = Path.Combine(targetGameRootDirectory, ModContainerService.StagingRootName, "Archives");
+                Directory.CreateDirectory(archivesDir);
+
+                string destPath = Path.Combine(archivesDir, Path.GetFileName(archivePath));
+                if (!string.Equals(Path.GetFullPath(archivePath), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!File.Exists(destPath) || new FileInfo(destPath).Length != new FileInfo(archivePath).Length)
+                        File.Copy(archivePath, destPath, overwrite: true);
+                }
+                return destPath;
+            }
+            catch
+            {
+                return archivePath;
+            }
+        }
+
+        public static string? TryFindArchiveForMod(string gameInstallPath, InstalledModItem mod, string gameName)
+        {
+            ModContainerManifest? manifest = !string.IsNullOrEmpty(mod.StagingPath)
+                ? ModContainerService.LoadManifest(mod.StagingPath)
+                : null;
+
+            if (!string.IsNullOrWhiteSpace(manifest?.SourceArchivePath) && File.Exists(manifest.SourceArchivePath))
+                return manifest.SourceArchivePath;
+
+            var searchDirs = new List<string>();
+            string stagedArchives = Path.Combine(gameInstallPath, ModContainerService.StagingRootName, "Archives");
+            if (Directory.Exists(stagedArchives)) searchDirs.Add(stagedArchives);
+
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string downloads = Path.Combine(home, "Downloads");
+            if (Directory.Exists(downloads)) searchDirs.Add(downloads);
+
+            string baseTitle = ModContainerService.ExtractBaseModTitle(mod.Name);
+            int? targetModId = mod.NexusModId ?? manifest?.NexusModId;
+
+            foreach (var dir in searchDirs)
+            {
+                string[] archives;
+                try
+                {
+                    archives = Directory.GetFiles(dir, "*.*", SearchOption.TopDirectoryOnly)
+                        .Where(f => f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                                    f.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) ||
+                                    f.EndsWith(".rar", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .ToArray();
+                }
+                catch { continue; }
+
+                if (targetModId.HasValue && targetModId.Value > 0)
+                {
+                    foreach (var arch in archives)
+                    {
+                        var (archId, _) = ModContainerService.TryExtractNexusLink(Path.GetFileName(arch), gameName);
+                        if (archId == targetModId.Value)
+                            return arch;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(baseTitle))
+                {
+                    foreach (var arch in archives)
+                    {
+                        string archBase = ModContainerService.ExtractBaseModTitle(Path.GetFileName(arch));
+                        if (string.Equals(archBase, baseTitle, StringComparison.OrdinalIgnoreCase))
+                            return arch;
+                    }
+                }
+            }
+
+            return null;
+        }
+
         private static void SaveUpgradedManifest(
             string containerDir,
             ModContainerManifest? existing,
@@ -216,7 +300,8 @@ namespace PercivalMM.Core.Services
             string? installedVersion = null,
             bool deployToGameRoot = false,
             bool requiresD3d11 = false,
-            bool requiresDxgi = false)
+            bool requiresDxgi = false,
+            string? sourceArchivePath = null)
         {
             var manifest = existing ?? new ModContainerManifest();
             manifest.DisplayName = displayName;
@@ -232,6 +317,7 @@ namespace PercivalMM.Core.Services
             manifest.DeployToGameRoot = deployToGameRoot;
             manifest.RequiresD3d11Override = requiresD3d11;
             manifest.RequiresDxgiOverride = requiresDxgi;
+            manifest.SourceArchivePath = !string.IsNullOrWhiteSpace(sourceArchivePath) ? sourceArchivePath : existing?.SourceArchivePath;
             manifest.InstalledAtUtc = DateTime.UtcNow;
 
             ModContainerService.SaveManifest(containerDir, manifest);
@@ -758,7 +844,8 @@ private static void InstallSkyrimArchive(string tempExtractionPath, string archi
         nexusModId: resolvedId,
         nexusFileId: dlMeta?.FileId,
         modPageUrl: resolvedUrl,
-        installedVersion: resolvedVer);
+        installedVersion: resolvedVer,
+        sourceArchivePath: CacheArchiveForFomodRerun(archivePath, targetGameRootDirectory));
     Console.WriteLine($"✅ Staged Skyrim SE container '{displayName}' (Tier: {tier}).");
 }
 

@@ -195,5 +195,86 @@ namespace PercivalMM.Core.Services
             if (!File.Exists(bak))
                 File.Copy(filePath, bak);
         }
+
+        /// <summary>
+        /// Scans active staged mod containers for un-alignable Skyrim SE pre-logo CTD blockers:
+        /// 1. Oldrim / Legendary Edition (v103 / v104) .bsa archives
+        /// 2. Legacy non-NG SKSE .dll plugins (SKSEPlugin_Query-only or runtime-locked 1.5.97/1.6.640)
+        /// </summary>
+        public static Dictionary<string, List<string>> ScanForIncompatibleMods(
+            string gameInstallPath,
+            string activeRuntimeVersion,
+            IEnumerable<InstalledModItem> mods)
+        {
+            var issuesByStagingPath = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            uint packedGameVer = !string.IsNullOrWhiteSpace(activeRuntimeVersion)
+                ? SksePluginGuardService.PackRuntimeVersion(activeRuntimeVersion)
+                : 0;
+
+            foreach (var mod in mods)
+            {
+                if (mod.IsSeparator || !mod.IsEnabled) continue;
+
+                string? rootDir = !string.IsNullOrEmpty(mod.StagingPath) && Directory.Exists(mod.StagingPath)
+                    ? mod.StagingPath
+                    : (Directory.Exists(mod.FolderPath) ? mod.FolderPath : null);
+
+                if (rootDir == null) continue;
+
+                var reasons = new List<string>();
+
+                // 1. Check for Oldrim (v103 / v104) BSA archives (causes instant pre-logo CTD in SSE)
+                foreach (var bsaFile in Directory.GetFiles(rootDir, "*.bsa", SearchOption.AllDirectories))
+                {
+                    if (TryReadBsaVersion(bsaFile, out uint bsaVer) && bsaVer > 0 && bsaVer < 105)
+                    {
+                        reasons.Add($"Oldrim LE BSA v{bsaVer} ('{Path.GetFileName(bsaFile)}') — causes pre-logo CTD in Skyrim SE");
+                    }
+                }
+
+                // 2. Check for incompatible / legacy non-NG SKSE .dll plugins
+                foreach (var dllFile in Directory.GetFiles(rootDir, "*.dll", SearchOption.AllDirectories))
+                {
+                    string normPath = dllFile.Replace('\\', '/');
+                    if (!normPath.Contains("/SKSE/Plugins/", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (SksePluginGuardService.TryDiagnoseIncompatibleDll(dllFile, packedGameVer, activeRuntimeVersion, out string dllReason))
+                    {
+                        reasons.Add($"SKSE DLL '{Path.GetFileName(dllFile)}': {dllReason}");
+                    }
+                }
+
+                if (reasons.Count > 0)
+                {
+                    issuesByStagingPath[rootDir] = reasons;
+                }
+            }
+
+            return issuesByStagingPath;
+        }
+
+        private static bool TryReadBsaVersion(string bsaPath, out uint version)
+        {
+            version = 0;
+            try
+            {
+                using var fs = new FileStream(bsaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (fs.Length < 8) return false;
+                Span<byte> header = stackalloc byte[8];
+                if (fs.Read(header) < 8) return false;
+
+                // Magic "BSA\0" = 0x00415342
+                if (header[0] != 'B' || header[1] != 'S' || header[2] != 'A' || header[3] != 0)
+                    return false;
+
+                version = BitConverter.ToUInt32(header.Slice(4, 4));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
     }
 }

@@ -172,7 +172,7 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
 
-                    <Grid ColumnDefinitions="*, Auto, Auto, Auto">
+                    <Grid ColumnDefinitions="*, Auto, Auto, Auto, Auto">
                         <TextBox Grid.Column="0"
                                  Text="{Binding NewProfileName}"
                                  Watermark="New / rename profile..."
@@ -183,15 +183,25 @@
                                  Padding="8,5"/>
                         <Button Grid.Column="1"
                                 Content="💾"
-                                ToolTip.Tip="Save / Update Profile"
+                                ToolTip.Tip="Save New Profile (from text box) or Update Selected Profile"
                                 Command="{Binding SaveProfileCommand}"
                                 Background="#2a2a35"
                                 BorderBrush="#3f3f46"
                                 BorderThickness="1"
                                 Foreground="#f5f5f6"
-                                Padding="7,5"
+                                Padding="6,5"
                                 Margin="3,0,0,0"/>
                         <Button Grid.Column="2"
+                                Content="✏️"
+                                ToolTip.Tip="Rename Selected Profile to the name typed in the box"
+                                Command="{Binding RenameProfileCommand}"
+                                Background="#2a2a35"
+                                BorderBrush="#fbbf24"
+                                BorderThickness="1"
+                                Foreground="#fbbf24"
+                                Padding="6,5"
+                                Margin="3,0,0,0"/>
+                        <Button Grid.Column="3"
                                 Content="📋"
                                 ToolTip.Tip="Clone Selected Profile (type a new name in the box first, or auto-creates '(Copy)')"
                                 Command="{Binding CloneProfileCommand}"
@@ -199,15 +209,15 @@
                                 BorderBrush="#38bdf8"
                                 BorderThickness="1"
                                 Foreground="#38bdf8"
-                                Padding="7,5"
+                                Padding="6,5"
                                 Margin="3,0,0,0"/>
-                        <Button Grid.Column="3"
+                        <Button Grid.Column="4"
                                 Content="🗑️"
-                                ToolTip.Tip="Delete Selected Profile (falls back to Default (Base))"
+                                ToolTip.Tip="Delete Selected Profile (falls back to Base)"
                                 Command="{Binding DeleteProfileCommand}"
                                 Background="#3f1d24"
                                 Foreground="#fca5a5"
-                                Padding="7,5"
+                                Padding="6,5"
                                 Margin="3,0,0,0"/>
                     </Grid>
                     
@@ -224,9 +234,9 @@
                                 Margin="0,4,0,6"/>
                     <Grid ColumnDefinitions="*, 6, *" Margin="0,0,0,2">
                         <Button Grid.Column="0"
-                                Content="📥 MO2 Profile"
+                                Content="📥 Import Profile"
                                 Click="OnImportMo2ProfileClicked"
-                                ToolTip.Tip="Import an MO2 profile folder (modlist.txt, separators, actors/ meshes, and Saves/)"
+                                ToolTip.Tip="Auto-discover or browse PercivalMM &amp; MO2 profiles/backups (modlist.txt, separators, actors/, and Saves/)"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 Background="#18181f"
@@ -237,9 +247,9 @@
                                 FontWeight="SemiBold"
                                 Padding="6,5"/>
                         <Button Grid.Column="2"
-                                Content="📂 MO2 Mods"
+                                Content="📂 Import Mods"
                                 Click="OnImportUnpackedModFoldersClicked"
-                                ToolTip.Tip="Multi-select unpacked mod folders from an MO2 mods/ folder (reads meta.ini Nexus IDs automatically)"
+                                ToolTip.Tip="Auto-discover or multi-select PercivalMM &amp; MO2 mod folders (preserves manifest.json &amp; meta.ini Nexus IDs)"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
                                 Background="#18181f"
@@ -393,7 +403,19 @@
                </Grid>
                <Border Grid.Row="1" Background="#09090b" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="6" Padding="10">
                    <ScrollViewer>
-                       <SelectableTextBlock Text="{Binding TelemetryLogStreamText}" FontFamily="Courier New" FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap"/>
+                       <ItemsControl ItemsSource="{Binding TelemetryLogLines}">
+                           <ItemsControl.ItemTemplate>
+                               <DataTemplate DataType="vm:TelemetryLogEntry">
+                                   <SelectableTextBlock Text="{Binding Text}"
+                                                        FontFamily="Courier New"
+                                                        FontSize="11"
+                                                        FontWeight="{Binding Weight}"
+                                                        Foreground="{Binding ColorHex}"
+                                                        TextWrapping="Wrap"
+                                                        Margin="0,0,0,3"/>
+                               </DataTemplate>
+                           </ItemsControl.ItemTemplate>
+                       </ItemsControl>
                    </ScrollViewer>
                </Border>
             </Grid>
@@ -409,9 +431,9 @@
                         <RowDefinition Height="10"/>
                         <RowDefinition Height="1*" MinHeight="48"/>
                     </Grid.RowDefinitions>
-                                        <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="0,0,0,10">
-                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock Text="📡 Core Radar &amp; Mod Load Order"
+                                        <Grid Grid.Row="0" ColumnDefinitions="Auto, *" Margin="0,0,0,10">
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock Text="📡 Load Order"
                                        FontSize="16"
                                        FontWeight="SemiBold"
                                        Foreground="#f5f5f6"
@@ -428,7 +450,7 @@
                                            Foreground="#a1a1aa"/>
                             </Border>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button Content="+ Section"
                                     Command="{Binding AddCoreSeparatorCommand}"
                                     Background="#27272a"
@@ -500,7 +522,7 @@
                                 FontWeight="SemiBold"
                                 Padding="8,4"
                                 ToolTip.Tip="Check all linked mods against Nexus Mods API for newer versions"/>
-                    </StackPanel>
+                    </WrapPanel>
                     </Grid>
                     <!-- PROTON EXTERNAL MOD TOOLS BAR (FNIS, BodySlide, Creation Kit, LOOT, SSEEdit) -->
                     <Border Grid.Row="1"
@@ -549,6 +571,15 @@
                                         FontSize="11"
                                         FontWeight="SemiBold"
                                         Padding="8,4"/>
+                                <Button Content="🗑️"
+                                        Command="{Binding RemoveSelectedProtonToolCommand}"
+                                        ToolTip.Tip="Remove selected custom tool from the dropdown list"
+                                        Background="#3f1d24"
+                                        BorderBrush="#7f1d1d"
+                                        BorderThickness="1"
+                                        Foreground="#fca5a5"
+                                        FontSize="11"
+                                        Padding="7,4"/>
                                 <Button Content="⚙️ INI Config"
                                         Click="OnOpenIniEditorClicked"
                                         ToolTip.Tip="Edit SkyrimPrefs.ini (Fullscreen/Resolution), Skyrim.ini, and enblocal.ini directly"
@@ -655,21 +686,20 @@
                 Padding="4,0"
                 Margin="0,0,4,0"/>
 
-        <!-- Multi-Tier Level Cycle Button (L1 -> L2 -> L3 -> L4) -->
-        <Button Grid.Column="1"
-                Content="{Binding TierBadgeText}"
-                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CycleSeparatorLevelCommand}"
-                CommandParameter="{Binding}"
-                ToolTip.Tip="Cycle section depth (L1 Major -> L2 Sub -> L3 Group -> L4 Micro)"
+        <!-- Top-Level Section Badge (Locked to L1) -->
+        <Border Grid.Column="1"
                 Background="#18181f"
                 BorderBrush="{Binding SeparatorBorderBrushHex}"
                 BorderThickness="1"
-                Foreground="{Binding SeparatorTextColorHex}"
-                FontSize="9.5"
-                FontWeight="Bold"
+                CornerRadius="3"
                 Padding="5,1"
                 Margin="0,0,6,0"
-                VerticalAlignment="Center"/>
+                VerticalAlignment="Center">
+            <TextBlock Text="L1"
+                       Foreground="{Binding SeparatorTextColorHex}"
+                       FontSize="9.5"
+                       FontWeight="Bold"/>
+        </Border>
 
         <!-- Display Title OR Inline Rename TextBox -->
         <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,6,0">
@@ -762,17 +792,42 @@
             </Button.Flyout>
         </Button>
 
-        <!-- Bulk Toggle Section Mods -->
-        <Button Grid.Column="5"
-                Content="Toggle"
-                ToolTip.Tip="Enable/Disable all mods under this section"
-                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleSectionModsCommand}"
-                CommandParameter="{Binding}"
-                Background="#2a2a35"
-                Foreground="#e4e4e7"
-                FontSize="10"
-                Padding="6,2"
-                Margin="0,0,6,0"/>
+        <!-- Bulk Section Enable All / Disable All / State-Memory Toggle -->
+        <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" Margin="0,0,6,0">
+            <Button Content="☑ Enable All"
+                    ToolTip.Tip="Enable all mods inside this section"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EnableAllSectionModsCommand}"
+                    CommandParameter="{Binding}"
+                    Background="#18241d"
+                    BorderBrush="#22c55e"
+                    BorderThickness="1"
+                    Foreground="#86efac"
+                    FontSize="10"
+                    FontWeight="SemiBold"
+                    Padding="6,2"/>
+            <Button Content="☐ Disable All"
+                    ToolTip.Tip="Disable all mods inside this section"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DisableAllSectionModsCommand}"
+                    CommandParameter="{Binding}"
+                    Background="#261f14"
+                    BorderBrush="#f59e0b"
+                    BorderThickness="1"
+                    Foreground="#fcd34d"
+                    FontSize="10"
+                    FontWeight="SemiBold"
+                    Padding="6,2"/>
+            <Button Content="Toggle"
+                    ToolTip.Tip="Turn off active mods in this section (remembering exact selection) — click again to restore"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleSectionModsCommand}"
+                    CommandParameter="{Binding}"
+                    Background="#2a2a35"
+                    BorderBrush="#3f3f46"
+                    BorderThickness="1"
+                    Foreground="#e4e4e7"
+                    FontSize="10"
+                    FontWeight="SemiBold"
+                    Padding="6,2"/>
+        </StackPanel>
 
         <!-- Move Up / Down -->
         <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">

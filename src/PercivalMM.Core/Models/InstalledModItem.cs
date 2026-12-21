@@ -410,15 +410,19 @@ namespace PercivalMM.Core.Models
             }
         }
 
-        private string _conflictBadgeColorHex = "#F43F5E";
+        private string _conflictBadgeColorHex = "#A1A1AA";
         public string ConflictBadgeColorHex
         {
             get => _conflictBadgeColorHex;
             set
             {
-                string mapped = (value == "#F59E0B" || value == "#D97706" || value == "#EAB308" || value == "#38BDF8")
-                    ? "#F43F5E"
-                    : value;
+                // Reserve Purple/Amber strictly for runtime/version badges and Red strictly for CTD blockers:
+                // Keep pure overwrite winners Green (#4ADE80 / #22C55E) and all other overwrite states Muted Grey (#A1A1AA).
+                bool isWinnerGreen = string.Equals(value, "#4ADE80", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(value, "#22C55E", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(value, "#16A34A", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(value, "#86EFAC", StringComparison.OrdinalIgnoreCase);
+                string mapped = isWinnerGreen ? value : "#A1A1AA";
                 if (_conflictBadgeColorHex != mapped)
                 {
                     _conflictBadgeColorHex = mapped;
@@ -426,6 +430,29 @@ namespace PercivalMM.Core.Models
                 }
             }
         }
+
+        private string _incompatibilityReason = string.Empty;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string IncompatibilityReason
+        {
+            get => _incompatibilityReason;
+            set
+            {
+                if (_incompatibilityReason != value)
+                {
+                    _incompatibilityReason = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(IsVersionIncompatible));
+                    OnPropertyChanged(nameof(IncompatibleBadgeText));
+                }
+            }
+        }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsVersionIncompatible => !string.IsNullOrWhiteSpace(IncompatibilityReason);
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string IncompatibleBadgeText => IsVersionIncompatible ? "⛔ Incompatible" : string.Empty;
 
         private string _conflictTooltip = string.Empty;
         public string ConflictTooltip

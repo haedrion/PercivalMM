@@ -184,8 +184,23 @@ public partial class MainWindow : Window
     {
         menu.Items.Clear();
 
-        if (includeLinkActions)
+        if (includeLinkActions && !mod.IsSeparator)
         {
+            string? cachedArchive = Directory.Exists(vm.DiscoveredGamePathText)
+                ? ModInstaller.TryFindArchiveForMod(vm.DiscoveredGamePathText, mod, vm.SelectedGame.GameName)
+                : null;
+
+            var reinstallItem = new MenuItem
+            {
+                Header = !string.IsNullOrEmpty(cachedArchive)
+                    ? $"🔄 Reinstall / Re-run FOMOD ({Path.GetFileName(cachedArchive)})"
+                    : "🔄 Reinstall / Re-run FOMOD (Select Archive...)",
+                Foreground = Brush.Parse("#4ade80")
+            };
+            reinstallItem.Click += async (_, _) => await PromptAndReinstallModAsync(mod, vm, cachedArchive);
+            menu.Items.Add(reinstallItem);
+            menu.Items.Add(new Separator());
+
             var openUrlItem = new MenuItem
             {
                 Header = mod.HasModPageUrl
@@ -240,6 +255,41 @@ public partial class MainWindow : Window
         var bottomItem = new MenuItem { Header = "⬇️ Bottom of Load Order" };
         bottomItem.Click += (_, _) => vm.SendModToEdge(mod, toTop: false);
         menu.Items.Add(bottomItem);
+    }
+
+    private async Task PromptAndReinstallModAsync(InstalledModItem mod, MainWindowViewModel vm, string? cachedArchivePath)
+    {
+        string? archiveToUse = cachedArchivePath;
+
+        if (string.IsNullOrEmpty(archiveToUse) || !File.Exists(archiveToUse))
+        {
+            var topLevel = TopLevel.GetTopLevel(this);
+            if (topLevel == null) return;
+
+            var downloadsPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads");
+            var suggestedFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(downloadsPath);
+
+            var archiveFileType = new FilePickerFileType("Mod Archives (.zip, .7z, .rar)")
+            {
+                Patterns = new[] { "*.zip", "*.7z", "*.rar" }
+            };
+
+            var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = $"Select Archive to Reinstall / Re-run FOMOD for '{mod.Name}'",
+                AllowMultiple = false,
+                SuggestedStartLocation = suggestedFolder,
+                FileTypeFilter = new[] { archiveFileType }
+            });
+
+            var selected = files.FirstOrDefault();
+            if (selected == null) return;
+            archiveToUse = selected.Path.LocalPath;
+        }
+
+        await vm.ReinstallOrRerunFomodAsync(mod, archiveToUse);
     }
 
     private async Task PromptEditModUrlAsync(InstalledModItem mod, MainWindowViewModel vm)
@@ -360,85 +410,295 @@ public partial class MainWindow : Window
 
         vm.RegisterCustomProtonTool(selected.Path.LocalPath);
     }
- private async void OnImportMo2ProfileClicked(object? sender, RoutedEventArgs e)
- {
-     var topLevel = TopLevel.GetTopLevel(this);
-     if (topLevel == null || DataContext is not MainWindowViewModel vm) return;
+     private async Task<(string? SelectedPath, bool BrowseManually, string? BrowseStartDir)> PromptDiscoveredImportSourceAsync(
+        string dialogTitle,
+        string subtitle,
+        System.Collections.Generic.List<Mo2ProfileImportService.DiscoveredImportSource> discovered,
+        string? activeGameHint = null)
+    {
+        string? chosenPath = null;
+        bool browseManually = false;
+        string? browseStartDir = null;
 
-     if (!Directory.Exists(vm.DiscoveredGamePathText))
-     {
-         vm.TelemetryLogStreamText = $"⚠️ [MO2 Import] Scan and lock target game folder first.\n{vm.TelemetryLogStreamText}";
-         return;
-     }
+        // Sort active game's matches to the top so Skyrim/Cyberpunk/etc. appear first
+        var ordered = !string.IsNullOrWhiteSpace(activeGameHint)
+            ? discovered
+                .OrderByDescending(d => d.DisplayLabel.Contains(activeGameHint, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(d => d.DisplayLabel, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : discovered;
 
-     var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-     {
-         Title = "Select Mod Organizer 2 Profile Folder (contains modlist.txt / Saves / actors)",
-         AllowMultiple = false
-     });
+        var searchBox = new TextBox
+        {
+            Watermark = "🔍 Filter by game, profile name, or drive (e.g. Skyrim, Passport, Base)...",
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#f5f5f6"),
+            FontSize = 12
+        };
 
-     var selectedFolder = folders.FirstOrDefault();
-     if (selectedFolder == null) return;
+        var listBox = new ListBox
+        {
+            ItemsSource = ordered,
+            SelectedIndex = ordered.Count > 0 ? 0 : -1,
+            Height = 210,
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#f5f5f6")
+        };
 
-     string mo2ProfilePath = selectedFolder.Path.LocalPath;
-     vm.BeginLoading();
-     try
-     {
-         var result = await Task.Run(() => Mo2ProfileImportService.ImportProfileFolder(
-             mo2ProfilePath,
-             vm.DiscoveredGamePathText,
-             vm.SelectedGame.GameName,
-             vm.SelectedGame.SteamAppId,
-             vm.CoreMods.ToList(),
-             vm.AssetMods.ToList()));
+        searchBox.TextChanged += (_, _) =>
+        {
+            string q = searchBox.Text?.Trim() ?? string.Empty;
+            var filtered = string.IsNullOrEmpty(q)
+                ? ordered
+                : ordered.Where(d => d.DisplayLabel.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            listBox.ItemsSource = filtered;
+            listBox.SelectedIndex = filtered.Count > 0 ? 0 : -1;
+        };
 
-         vm.RefreshInstalledModsGrid();
-         vm.RefreshProfiles();
-         vm.SelectedProfile = vm.Profiles.FirstOrDefault(p => p.Id == result.Profile.Id) ?? vm.SelectedProfile;
+        var useSelectedBtn = new Button
+        {
+            Content = "✅ Import Selected",
+            IsEnabled = ordered.Count > 0,
+            Background = Brush.Parse("#E54E00"),
+            Foreground = Brushes.White,
+            FontWeight = Avalonia.Media.FontWeight.Bold,
+            Padding = new Thickness(12, 6)
+        };
 
-         vm.TelemetryLogStreamText =
-             $"🎉 [MO2 Import] Imported '{result.Profile.Name}': " +
-             $"{result.ImportedSavesCount} save file(s), " +
-             $"{result.ImportedActorMeshesCount} character mesh(es), " +
-             $"{result.ImportedSeparatorsCount} section(s), " +
-             $"{result.MatchedModsCount} matched mod(s), " +
-             $"{result.MissingEnabledMods.Count} mod(s) awaiting install.\n" +
-             vm.TelemetryLogStreamText;
+        var browseBtn = new Button
+        {
+            Content = "📁 Browse Drive / Folder...",
+            Background = Brush.Parse("#27272a"),
+            BorderBrush = Brush.Parse("#38bdf8"),
+            BorderThickness = new Thickness(1),
+            Foreground = Brush.Parse("#38bdf8"),
+            FontWeight = Avalonia.Media.FontWeight.SemiBold,
+            Padding = new Thickness(12, 6)
+        };
+        ToolTip.SetTip(browseBtn, "Opens the folder picker directly at the highlighted item's drive/parent folder");
 
-         if (result.MissingEnabledMods.Count > 0)
-         {
-             string preview = string.Join(", ", result.MissingEnabledMods.Take(15));
-             string suffix = result.MissingEnabledMods.Count > 15 ? $" ... (+{result.MissingEnabledMods.Count - 15} more)" : "";
-             vm.TelemetryLogStreamText = $"📋 [MO2 Checklist] Enabled mods not installed yet: {preview}{suffix}\n{vm.TelemetryLogStreamText}";
-         }
-     }
-     catch (Exception ex)
-     {
-         vm.TelemetryLogStreamText = $"❌ [MO2 Import Error] {ex.Message}\n{vm.TelemetryLogStreamText}";
-     }
-     finally
-     {
-         vm.EndLoading();
-     }
- }
-  private async void OnImportUnpackedModFoldersClicked(object? sender, RoutedEventArgs e)
-  {
-      var topLevel = TopLevel.GetTopLevel(this);
-      if (topLevel == null || DataContext is not MainWindowViewModel vm) return;
+        var cancelBtn = new Button
+        {
+            Content = "Cancel",
+            Background = Brush.Parse("#27272a"),
+            Foreground = Brush.Parse("#e4e4e7"),
+            Padding = new Thickness(10, 6)
+        };
 
-      if (!Directory.Exists(vm.DiscoveredGamePathText))
-      {
-          vm.TelemetryLogStreamText = $"⚠️ [MO2 Folder Import] Scan and lock target game folder first.\n{vm.TelemetryLogStreamText}";
-          return;
-      }
+        var dialog = new Window
+        {
+            Title = dialogTitle,
+            Width = 680,
+            Height = 395,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false,
+            Background = Brush.Parse("#1e1e24"),
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16),
+                Spacing = 10,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = subtitle,
+                        Foreground = Brush.Parse("#e4e4e7"),
+                        FontSize = 12,
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                    },
+                    searchBox,
+                    listBox,
+                    new StackPanel
+                    {
+                        Orientation = Avalonia.Layout.Orientation.Horizontal,
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancelBtn, browseBtn, useSelectedBtn }
+                    }
+                }
+            }
+        };
 
-      var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-      {
-          Title = "Select Unpacked MO2 Mod Folder(s) (Ctrl+Click or Shift+Click for multi-select)",
-          AllowMultiple = true
-      });
+        useSelectedBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is Mo2ProfileImportService.DiscoveredImportSource src)
+            {
+                chosenPath = src.Path;
+                dialog.Close();
+            }
+        };
 
-      if (folders == null || folders.Count == 0) return;
+        browseBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is Mo2ProfileImportService.DiscoveredImportSource src)
+            {
+                browseStartDir = File.Exists(src.Path)
+                    ? Path.GetDirectoryName(src.Path)
+                    : Directory.GetParent(src.Path)?.FullName ?? src.Path;
+            }
+            browseManually = true;
+            dialog.Close();
+        };
+
+        cancelBtn.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(this);
+        return (chosenPath, browseManually, browseStartDir);
+    }
+
+    private async void OnImportMo2ProfileClicked(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null || DataContext is not MainWindowViewModel vm) return;
+
+        if (!Directory.Exists(vm.DiscoveredGamePathText))
+        {
+            vm.TelemetryLogStreamText = $"⚠️ [Profile Import] Scan and lock target game folder first.\n{vm.TelemetryLogStreamText}";
+            return;
+        }
+
+        vm.BeginLoading();
+        System.Collections.Generic.List<Mo2ProfileImportService.DiscoveredImportSource> discovered;
+        try
+        {
+            string gameRoot = vm.DiscoveredGamePathText;
+            discovered = await Task.Run(() => Mo2ProfileImportService.DiscoverImportableSources(gameRoot)
+                .Where(s => s.Kind is "MO2 Profile" or "Percival Profile")
+                .ToList());
+        }
+        finally
+        {
+            vm.EndLoading();
+        }
+
+        string? selectedImportPath = null;
+        string? browseStartDir = null;
+        if (discovered.Count > 0)
+        {
+            var (chosenPath, browseManually, startDir) = await PromptDiscoveredImportSourceAsync(
+                "Import Profile (PercivalMM & MO2 Auto-Discovery)",
+                $"Found {discovered.Count} Percival / MO2 profile(s) across your drives & backups. Pick one below or click 'Browse Drive / Folder...' to open that drive:",
+                discovered,
+                vm.SelectedGame.DefaultInstallFolderName);
+
+            if (!string.IsNullOrEmpty(chosenPath))
+                selectedImportPath = chosenPath;
+            else if (!browseManually)
+                return;
+            else
+                browseStartDir = startDir;
+        }
+
+        if (string.IsNullOrEmpty(selectedImportPath))
+        {
+            IStorageFolder? startFolder = !string.IsNullOrEmpty(browseStartDir) && Directory.Exists(browseStartDir)
+                ? await topLevel.StorageProvider.TryGetFolderFromPathAsync(browseStartDir)
+                : null;
+
+            var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Select Percival Profile Backup Folder or MO2 Profile Folder (modlist.txt / Saves)",
+                AllowMultiple = false,
+                SuggestedStartLocation = startFolder
+            });
+
+            var selectedFolder = folders.FirstOrDefault();
+            if (selectedFolder == null) return;
+            selectedImportPath = selectedFolder.Path.LocalPath;
+        }
+
+        vm.BeginLoading();
+        try
+        {
+            var result = await Task.Run(() => Mo2ProfileImportService.ImportProfileAuto(
+                selectedImportPath,
+                vm.DiscoveredGamePathText,
+                vm.SelectedGame.GameName,
+                vm.SelectedGame.SteamAppId,
+                vm.CoreMods.ToList(),
+                vm.AssetMods.ToList()));
+
+            vm.RefreshInstalledModsGrid();
+            vm.RefreshProfiles();
+            vm.SelectedProfile = vm.Profiles.FirstOrDefault(p => p.Id == result.Profile.Id) ?? vm.SelectedProfile;
+
+            vm.TelemetryLogStreamText =
+                $"🎉 [Profile Import] Imported '{result.Profile.Name}': " +
+                $"{result.ImportedSavesCount} save file(s), " +
+                $"{result.ImportedActorMeshesCount} character mesh(es), " +
+                $"{result.ImportedSeparatorsCount} section(s), " +
+                $"{result.MatchedModsCount} matched mod(s), " +
+                $"{result.MissingEnabledMods.Count} mod(s) awaiting install.\n" +
+                vm.TelemetryLogStreamText;
+
+            if (result.MissingEnabledMods.Count > 0)
+            {
+                string preview = string.Join(", ", result.MissingEnabledMods.Take(15));
+                string suffix = result.MissingEnabledMods.Count > 15 ? $" ... (+{result.MissingEnabledMods.Count - 15} more)" : "";
+                vm.TelemetryLogStreamText = $"📋 [Profile Checklist] Enabled mods not installed yet: {preview}{suffix}\n{vm.TelemetryLogStreamText}";
+            }
+        }
+        catch (Exception ex)
+        {
+            vm.TelemetryLogStreamText = $"❌ [Profile Import Error] {ex.Message}\n{vm.TelemetryLogStreamText}";
+        }
+        finally
+        {
+            vm.EndLoading();
+        }
+    }
+
+    private async void OnImportUnpackedModFoldersClicked(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null || DataContext is not MainWindowViewModel vm) return;
+
+        if (!Directory.Exists(vm.DiscoveredGamePathText))
+        {
+            vm.TelemetryLogStreamText = $"⚠️ [Mod Folder Import] Scan and lock target game folder first.\n{vm.TelemetryLogStreamText}";
+            return;
+        }
+
+        vm.BeginLoading();
+        System.Collections.Generic.List<Mo2ProfileImportService.DiscoveredImportSource> discoveredLibs;
+        try
+        {
+            string gameRoot = vm.DiscoveredGamePathText;
+            discoveredLibs = await Task.Run(() => Mo2ProfileImportService.DiscoverImportableSources(gameRoot)
+                .Where(s => s.Kind is "MO2 Mods Library" or "Percival Mods Library")
+                .ToList());
+        }
+        finally
+        {
+            vm.EndLoading();
+        }
+
+        IStorageFolder? suggestedModsFolder = null;
+        if (discoveredLibs.Count > 0)
+        {
+            var (chosenLib, browseManually, startDir) = await PromptDiscoveredImportSourceAsync(
+                "Import Unpacked Mods (PercivalMM & MO2 Auto-Discovery)",
+                $"Found {discoveredLibs.Count} Percival / MO2 mod library folder(s). Select one to open directly at its mods folder, or click 'Browse Drive / Folder...':",
+                discoveredLibs,
+                vm.SelectedGame.DefaultInstallFolderName);
+
+            string? targetOpenDir = !string.IsNullOrEmpty(chosenLib) ? chosenLib : startDir;
+            if (!string.IsNullOrEmpty(targetOpenDir) && Directory.Exists(targetOpenDir))
+                suggestedModsFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(targetOpenDir);
+            else if (!browseManually)
+                return;
+        }
+
+        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Percival or MO2 Mod Folder(s) (Ctrl+Click or Shift+Click for multi-select)",
+            AllowMultiple = true,
+            SuggestedStartLocation = suggestedModsFolder
+        });
+
+        if (folders == null || folders.Count == 0) return;
 
         var paths = folders.Select(f => f.Path.LocalPath).ToList();
         var activeProfileSnapshot = vm.SelectedProfile;
@@ -468,13 +728,13 @@ public partial class MainWindow : Window
             }
 
             vm.TelemetryLogStreamText =
-                $"📦 [MO2 Folder Import] Imported {result.ImportedCount} mod(s) " +
+                $"📦 [Mod Folder Import] Imported {result.ImportedCount} mod(s) " +
                 $"(skipped {result.SkippedSeparatorsCount} separator(s), {result.SkippedAlreadyInstalledCount} already installed).\n" +
                 $"{vm.TelemetryLogStreamText}";
         }
         catch (Exception ex)
         {
-            vm.TelemetryLogStreamText = $"❌ [MO2 Folder Import Error] {ex.Message}\n{vm.TelemetryLogStreamText}";
+            vm.TelemetryLogStreamText = $"❌ [Mod Folder Import Error] {ex.Message}\n{vm.TelemetryLogStreamText}";
         }
         finally
         {

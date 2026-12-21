@@ -109,6 +109,7 @@ public static class ModCategoryOrganizerService
                 createdSeparators++;
             }
 
+            sepItem.SeparatorLevel = 1;
             sepItem.IsCollapsed = false;
             finalOrdered.Add(sepItem);
 
@@ -136,9 +137,11 @@ public static class ModCategoryOrganizerService
                     ItemKind = item.ItemKind,
                     IsEnabled = item.IsEnabled,
                     AccentColorHex = item.AccentColorHex,
-                    SeparatorLevel = item.SeparatorLevel
+                    SeparatorLevel = 1
                 };
                 manifest.Priority = newPrio;
+                if (item.IsSeparator)
+                    manifest.SeparatorLevel = 1;
                 ModContainerService.SaveManifest(item.StagingPath, manifest);
             }
         }

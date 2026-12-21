@@ -28,6 +28,7 @@ namespace PercivalMM.Core.Services
         public int? NexusFileId { get; set; }
         public string? InstalledVersion { get; set; }
         public DateTime? InstalledAtUtc { get; set; }
+        public string? SourceArchivePath { get; set; }
         public List<string> DeployedSymlinks { get; set; } = new();
     }
 
@@ -315,12 +316,27 @@ namespace PercivalMM.Core.Services
                 if (reqDxgi) enableDxgi = true;
 
                 string targetBaseRoot = deployToRoot ? gameInstallPath : defaultDeployRoot;
+                bool targetEndsWithData = !deployToRoot &&
+                    Path.GetFileName(targetBaseRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                        .Equals("Data", StringComparison.OrdinalIgnoreCase);
+
                 var entries = GetCachedContainerEntries(containerDir, deployToRoot ? null : gameDef);
                 var containerRelLinks = new List<string>(entries.Count);
 
                 foreach (var (relPath, fullSourcePath, isDir) in entries)
                 {
-                    string targetLink = ResolveCaseInsensitiveTargetPathCached(targetBaseRoot, relPath, caseCache);
+                    string effectiveRelPath = relPath;
+                    if (targetEndsWithData &&
+                        (effectiveRelPath.StartsWith("Data/", StringComparison.OrdinalIgnoreCase) ||
+                         effectiveRelPath.StartsWith("Data\\", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        effectiveRelPath = effectiveRelPath.Substring(5);
+                    }
+
+                    if (!deployToRoot && gameSteamAppId == "489830" && IsNonGameSkyrimMetadataPath(effectiveRelPath))
+                        continue;
+
+                    string targetLink = ResolveCaseInsensitiveTargetPathCached(targetBaseRoot, effectiveRelPath, caseCache);
                     string actualRel = Path.GetRelativePath(targetBaseRoot, targetLink);
 
                     desiredLinks[targetLink] = (fullSourcePath, isDir);
@@ -530,8 +546,100 @@ namespace PercivalMM.Core.Services
             }
             catch { }
 
+            // Ensure Skyrim SE runtime script-extender data folders exist as real writable directories
+            // (prevents PapyrusUtil / Wearable Lanterns / JContainers Read/Write failures under Wine/Proton)
+            if (gameSteamAppId == "489830" && Directory.Exists(defaultDeployRoot))
+            {
+                string sksePluginsDir = Path.Combine(defaultDeployRoot, "SKSE", "Plugins");
+                Directory.CreateDirectory(sksePluginsDir);
+
+                string[] writableSkseDataDirs =
+                {
+                    "WearableLanternsData",
+                    "StorageUtilData",
+                    "JCUser"
+                };
+
+                foreach (var subName in writableSkseDataDirs)
+                {
+                    string subPath = Path.Combine(sksePluginsDir, subName);
+                    try
+                    {
+                        var dirInfo = new DirectoryInfo(subPath);
+                        if (dirInfo.Exists && dirInfo.LinkTarget != null)
+                        {
+                            string linkTarget = dirInfo.LinkTarget;
+                            dirInfo.Delete(false);
+                            Directory.CreateDirectory(subPath);
+                            if (Directory.Exists(linkTarget))
+                            {
+                                foreach (var srcFile in Directory.GetFiles(linkTarget))
+                                {
+                                    string dstFile = Path.Combine(subPath, Path.GetFileName(srcFile));
+                                    if (!File.Exists(dstFile))
+                                        File.Copy(srcFile, dstFile);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(subPath);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // Normalize MCM translation files to UTF-16 LE with BOM (FF FE) required by Skyrim SE Scaleform
+            if (gameSteamAppId == "489830" && Directory.Exists(defaultDeployRoot))
+            {
+                string transDir = Path.Combine(defaultDeployRoot, "Interface", "Translations");
+                if (Directory.Exists(transDir))
+                {
+                    foreach (var txtFile in Directory.GetFiles(transDir, "*.txt", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            byte[] raw = File.ReadAllBytes(txtFile);
+                            if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+                                continue; // Already UTF-16 LE with BOM
+
+                            string decoded = System.Text.Encoding.UTF8.GetString(raw).TrimStart('\uFEFF');
+                            byte[] utf16LeBom = new System.Text.UTF8Encoding(false).GetBytes(string.Empty); // placeholder
+                            using var ms = new MemoryStream();
+                            ms.WriteByte(0xFF);
+                            ms.WriteByte(0xFE);
+                            byte[] body = System.Text.Encoding.Unicode.GetBytes(decoded);
+                            ms.Write(body, 0, body.Length);
+
+                            // Replace symlink/hardlink with a real UTF-16 LE BOM file in Data/Interface/Translations
+                            if (new FileInfo(txtFile).LinkTarget != null)
+                                File.Delete(txtFile);
+
+                            File.WriteAllBytes(txtFile, ms.ToArray());
+                        }
+                        catch { }
+                    }
+                }
+            }
+
             ProtonEnbService.SyncDllOverridesForGame(gameInstallPath, gameSteamAppId, enableD3d11, enableDxgi);
             return $"Synced {activeContainers.Count} active mod container(s) ({desiredLinks.Count} links).";
+        }
+
+        private static bool IsNonGameSkyrimMetadataPath(string relativePath)
+        {
+            string[] parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            int idx = parts.Length > 1 && parts[0].Equals("Data", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            if (idx >= parts.Length - 1) return false;
+
+            string topFolder = parts[idx].Trim();
+            return topFolder.Equals("fomod", StringComparison.OrdinalIgnoreCase) ||
+                   topFolder.Equals("docs", StringComparison.OrdinalIgnoreCase) ||
+                   topFolder.StartsWith("docs -", StringComparison.OrdinalIgnoreCase) ||
+                   topFolder.Equals("readme", StringComparison.OrdinalIgnoreCase) ||
+                   topFolder.Equals("readmes", StringComparison.OrdinalIgnoreCase) ||
+                   topFolder.Equals("modderresource", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsInsideDesiredDirSymlink(

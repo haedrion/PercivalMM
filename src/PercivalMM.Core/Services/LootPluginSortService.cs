@@ -14,6 +14,7 @@ namespace PercivalMM.Core.Services
         {
             public List<string> SortedPlugins { get; init; } = new();
             public List<string> MissingMasterWarnings { get; init; } = new();
+            public HashSet<string> AutoDisabledPlugins { get; init; } = new(StringComparer.OrdinalIgnoreCase);
             public int MasterlistRulesApplied { get; init; }
             public bool UsedMasterlist { get; init; }
         }
@@ -135,19 +136,38 @@ namespace PercivalMM.Core.Services
             }
 
             var warnings = new List<string>();
+            var effectiveEnabled = new Dictionary<string, bool>(enabledStates, StringComparer.OrdinalIgnoreCase);
+            var autoDisabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int rulesApplied = 0;
 
-            foreach (var plugin in initialOrder)
+            bool changed;
+            do
             {
-                if (!enabledStates.TryGetValue(plugin, out bool isOn) || !isOn) continue;
-                foreach (var reqMaster in binaryMap[plugin].Masters)
+                changed = false;
+                foreach (var plugin in initialOrder)
                 {
-                    if (!initialIndex.ContainsKey(reqMaster))
-                        warnings.Add($"⚠️ [LOOT Master Check] '{plugin}' requires missing master '{reqMaster}'.");
-                    else if (enabledStates.TryGetValue(reqMaster, out bool masterOn) && !masterOn)
-                        warnings.Add($"⚠️ [LOOT Master Check] '{plugin}' requires disabled master '{reqMaster}'.");
+                    if (!effectiveEnabled.TryGetValue(plugin, out bool isOn) || !isOn) continue;
+                    foreach (var reqMaster in binaryMap[plugin].Masters)
+                    {
+                        if (!initialIndex.ContainsKey(reqMaster))
+                        {
+                            warnings.Add($"🛡️ [CTD Guard] Auto-excluded '{plugin}' from Plugins.txt (requires missing master '{reqMaster}').");
+                            effectiveEnabled[plugin] = false;
+                            autoDisabled.Add(plugin);
+                            changed = true;
+                            break;
+                        }
+                        if (!effectiveEnabled.TryGetValue(reqMaster, out bool masterOn) || !masterOn)
+                        {
+                            warnings.Add($"🛡️ [CTD Guard] Auto-excluded '{plugin}' from Plugins.txt (requires disabled master '{reqMaster}').");
+                            effectiveEnabled[plugin] = false;
+                            autoDisabled.Add(plugin);
+                            changed = true;
+                            break;
+                        }
+                    }
                 }
-            }
+            } while (changed);
 
             var edges = initialOrder.ToDictionary(p => p, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
             var inDegree = initialOrder.ToDictionary(p => p, _ => 0, StringComparer.OrdinalIgnoreCase);
@@ -193,10 +213,11 @@ namespace PercivalMM.Core.Services
             if (sorted.Count < initialOrder.Count)
                 sorted.AddRange(initialOrder.Where(p => !visited.Contains(p)).OrderBy(GetTier).ThenBy(GetGroupScore).ThenBy(p => initialIndex[p]));
 
-            return new PluginSortReport
+             return new PluginSortReport
             {
                 SortedPlugins = sorted,
                 MissingMasterWarnings = warnings.Distinct().ToList(),
+                AutoDisabledPlugins = autoDisabled,
                 MasterlistRulesApplied = rulesApplied,
                 UsedMasterlist = metadata.Count > 0
             };

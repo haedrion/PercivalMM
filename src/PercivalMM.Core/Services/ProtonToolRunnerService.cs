@@ -173,6 +173,32 @@ namespace PercivalMM.Core.Services
                 File.WriteAllText(customJsonPath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
             }
         }
+
+        public static bool RemoveCustomTool(string gameInstallPath, ProtonToolEntry tool)
+        {
+            if (string.IsNullOrWhiteSpace(gameInstallPath) || tool == null) return false;
+
+            string customJsonPath = GetCustomToolsJsonPath(gameInstallPath);
+            if (!File.Exists(customJsonPath)) return false;
+
+            try
+            {
+                var list = JsonSerializer.Deserialize<List<ProtonToolEntry>>(File.ReadAllText(customJsonPath)) ?? new();
+                int removed = list.RemoveAll(t =>
+                    t.ExePath.Equals(tool.ExePath, StringComparison.OrdinalIgnoreCase) ||
+                    t.Name.Equals(tool.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (removed == 0) return false;
+
+                File.WriteAllText(customJsonPath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
              public static async Task<string> RunToolAndCaptureOutputAsync(
             ProtonToolEntry tool,
             string gameInstallPath,
@@ -248,14 +274,19 @@ namespace PercivalMM.Core.Services
             string dataDir = Path.Combine(gameInstallPath, "Data");
          
             PrepareDataDirectoryForBehaviorTools(dataDir, tool.ExePath, onLog);
+            PrepareBodySlideEnvironment(dataDir, tool.ExePath, onLog);
             var beforeFiles = SnapshotRealFiles(dataDir);
+
+            // Resolve symlinked WorkingDirectory to its real target if needed, or use the materialized Data path
+            string rawWorkDir = Path.GetDirectoryName(tool.ExePath) ?? gameInstallPath;
+            string resolvedWorkDir = new DirectoryInfo(rawWorkDir).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? rawWorkDir;
 
             onLog?.Invoke($"🛠️ [Proton Tool] Launching '{tool.Name}' inside prefix {steamAppId}...");
 
             var psi = new ProcessStartInfo
             {
                 FileName = protonScript,
-                WorkingDirectory = Path.GetDirectoryName(tool.ExePath) ?? gameInstallPath,
+                WorkingDirectory = resolvedWorkDir,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
@@ -375,6 +406,89 @@ namespace PercivalMM.Core.Services
          if (unlinkedCount > 0)
          {
              onLog?.Invoke($"🧹 [Behavior Prep] Unlinked {unlinkedCount} symlinked .hkx file(s) & materialized writable FNIS folder so Wine/Proton never hits ERROR(5).");
+         }
+     }
+
+     private static void PrepareBodySlideEnvironment(string dataDir, string exePath, Action<string>? onLog)
+     {
+         string exeName = Path.GetFileName(exePath);
+         if (!exeName.Contains("BodySlide", StringComparison.OrdinalIgnoreCase) &&
+             !exeName.Contains("OutfitStudio", StringComparison.OrdinalIgnoreCase))
+         {
+             return;
+         }
+
+         string bsDir = Path.Combine(dataDir, "CalienteTools", "BodySlide");
+         if (!Directory.Exists(bsDir))
+             bsDir = Path.GetDirectoryName(exePath) ?? bsDir;
+
+         if (!Directory.Exists(bsDir)) return;
+
+         // 1. Materialize CalienteTools/BodySlide if it or its config files are symlinks into .percival_staging
+         var bsDirInfo = new DirectoryInfo(bsDir);
+         if (bsDirInfo.LinkTarget != null)
+         {
+             string resolvedTarget = bsDirInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? bsDirInfo.LinkTarget;
+             bsDirInfo.Delete(false);
+             CopyDirectoryReal(resolvedTarget, bsDir);
+         }
+         else
+         {
+             foreach (var f in Directory.GetFiles(bsDir, "*.*", SearchOption.TopDirectoryOnly))
+             {
+                 var fi = new FileInfo(f);
+                 if (fi.LinkTarget != null)
+                 {
+                     string resolved = fi.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? fi.LinkTarget;
+                     fi.Delete();
+                     if (File.Exists(resolved))
+                         File.Copy(resolved, f, overwrite: true);
+                 }
+             }
+         }
+
+         // 2. Ensure Config.xml points <GameDataPath> to Z:\...\Data\ so BodySlide finds meshes & presets
+         string wineDataPath = "Z:" + dataDir.Replace('/', '\\').TrimEnd('\\') + "\\";
+         string configXmlPath = Path.Combine(bsDir, "Config.xml");
+
+         try
+         {
+             if (!File.Exists(configXmlPath))
+             {
+                 string defaultXml =
+                     "<BodySlideConfig>\n" +
+                     $"    <GameDataPath>{wineDataPath}</GameDataPath>\n" +
+                     "    <SelectedGame>SkyrimSpecialEdition</SelectedGame>\n" +
+                     "</BodySlideConfig>\n";
+                 File.WriteAllText(configXmlPath, defaultXml);
+             }
+             else
+             {
+                 string xml = File.ReadAllText(configXmlPath);
+                if (xml.Contains("<GameDataPath>", StringComparison.OrdinalIgnoreCase))
+                {
+                    string safeReplacement = $"<GameDataPath>{wineDataPath}</GameDataPath>".Replace("$", "$$");
+                    xml = System.Text.RegularExpressions.Regex.Replace(
+                        xml,
+                        @"<GameDataPath>.*?</GameDataPath>",
+                        safeReplacement,
+                        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                }
+                 else if (xml.Contains("</BodySlideConfig>", StringComparison.OrdinalIgnoreCase))
+                 {
+                     xml = xml.Replace(
+                         "</BodySlideConfig>",
+                         $"    <GameDataPath>{wineDataPath}</GameDataPath>\n</BodySlideConfig>",
+                         StringComparison.OrdinalIgnoreCase);
+                 }
+                 File.WriteAllText(configXmlPath, xml);
+             }
+
+             onLog?.Invoke($"👗 [BodySlide Prep] Configured GameDataPath -> {wineDataPath}");
+         }
+         catch (Exception ex)
+         {
+             onLog?.Invoke($"⚠️ [BodySlide Prep] Could not update Config.xml: {ex.Message}");
          }
      }
 

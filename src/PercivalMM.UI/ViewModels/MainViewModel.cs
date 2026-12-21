@@ -14,8 +14,22 @@ using Avalonia.Platform;
 
 namespace PercivalMM.UI.ViewModels
 {
+    public class TelemetryLogEntry
+    {
+        public string Text { get; set; } = string.Empty;
+        public string ColorHex { get; set; } = "#a1a1aa";
+        public Avalonia.Media.FontWeight Weight { get; set; } = Avalonia.Media.FontWeight.Normal;
+    }
+
     public class MainWindowViewModel : ViewModelBase
     {
+
+        public ObservableCollection<TelemetryLogEntry> TelemetryLogLines { get; } = new()
+        {
+            new TelemetryLogEntry { Text = "[System Init] Core app modules loaded.", ColorHex = "#a1a1aa" },
+            new TelemetryLogEntry { Text = "[System Init] Multi-game profile registry active.", ColorHex = "#4ade80" }
+        };
+
         private string _discoveredGamePathText = "Storage arrays unscanned. Awaiting pipeline initialization command...";
         private string _telemetryLogStreamText = "[System Init] Core app modules loaded.\n[System Init] Multi-game profile registry active.";
         private IGameProfile _selectedGame;
@@ -183,6 +197,7 @@ namespace PercivalMM.UI.ViewModels
         }
 
         public ICommand RunSelectedProtonToolCommand { get; }
+        public ICommand RemoveSelectedProtonToolCommand { get; }
 
         private readonly ProfileService _profileService = new();
         private System.Threading.CancellationTokenSource? _conflictCts;
@@ -315,7 +330,76 @@ namespace PercivalMM.UI.ViewModels
         public string TelemetryLogStreamText
         {
             get => _telemetryLogStreamText;
-            set { _telemetryLogStreamText = value; RaisePropertyChanged(); }
+            set
+            {
+                if (_telemetryLogStreamText == value) return;
+                _telemetryLogStreamText = value;
+                RaisePropertyChanged();
+                RebuildTelemetryLogLines(value);
+            }
+        }
+
+        private void RebuildTelemetryLogLines(string fullText)
+        {
+            TelemetryLogLines.Clear();
+            if (string.IsNullOrEmpty(fullText)) return;
+
+            foreach (var rawLine in fullText.Split('\n'))
+            {
+                string line = rawLine.TrimEnd('\r');
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                var (color, weight) = ClassifyTelemetryLine(line);
+                TelemetryLogLines.Add(new TelemetryLogEntry
+                {
+                    Text = line,
+                    ColorHex = color,
+                    Weight = weight
+                });
+            }
+        }
+
+        private static (string ColorHex, Avalonia.Media.FontWeight Weight) ClassifyTelemetryLine(string line)
+        {
+            if (line.Contains("[CTD Guard]", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("#fbbf24", Avalonia.Media.FontWeight.SemiBold);
+            }
+
+            if (line.Contains("❌") ||
+                line.Contains("🚨") ||
+                line.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("CTD", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("missing/disabled master", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("requires missing", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("failed", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("#f87171", Avalonia.Media.FontWeight.SemiBold);
+            }
+
+            if (line.Contains("⚠️") ||
+                line.Contains("WARN", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("Skipped", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("#fbbf24", Avalonia.Media.FontWeight.Normal);
+            }
+
+            if (line.Contains("✅") ||
+                line.Contains("🎉") ||
+                line.Contains("Multi-game profile registry active.", StringComparison.Ordinal))
+            {
+                return ("#4ade80", Avalonia.Media.FontWeight.Normal);
+            }
+
+            if (line.Contains("🧬") ||
+                line.Contains("🛠️") ||
+                line.Contains("👗") ||
+                line.Contains("🪄"))
+            {
+                return ("#38bdf8", Avalonia.Media.FontWeight.Normal);
+            }
+
+            return ("#a1a1aa", Avalonia.Media.FontWeight.Normal);
         }
         private bool _isTelemetryExpanded;
         public bool IsTelemetryExpanded
@@ -336,6 +420,26 @@ namespace PercivalMM.UI.ViewModels
 
         public ICommand ToggleTelemetryExpandCommand { get; }
         public ICommand ClearTelemetryCommand { get; }
+        public ICommand DisableIncompatibleModsCommand { get; }
+
+        private int _incompatibleModCount;
+        public int IncompatibleModCount
+        {
+            get => _incompatibleModCount;
+            set
+            {
+                if (_incompatibleModCount != value)
+                {
+                    _incompatibleModCount = value;
+                    RaisePropertyChanged();
+                    RaisePropertyChanged(nameof(HasIncompatibleMods));
+                    RaisePropertyChanged(nameof(DisableIncompatibleButtonText));
+                }
+            }
+        }
+
+        public bool HasIncompatibleMods => IncompatibleModCount > 0;
+        public string DisableIncompatibleButtonText => $"🛑 Disable Incompatible ({IncompatibleModCount})";
         public ICommand TriggerSSDScanCommand { get; }
         public ICommand ToggleModCommand { get; }
         public ICommand MoveModUpCommand { get; }
@@ -344,12 +448,15 @@ namespace PercivalMM.UI.ViewModels
         public ICommand LaunchGameCommand { get; }
         public ICommand SwitchModTierCommand { get; }
         public ICommand SaveProfileCommand { get; }
+        public ICommand RenameProfileCommand { get; }
         public ICommand CloneProfileCommand { get; }
         public ICommand DeleteProfileCommand { get; }
         public ICommand AddCoreSeparatorCommand { get; }
         public ICommand AddBethesdaSectionsCommand { get; }
         public ICommand ToggleSeparatorCollapseCommand { get; }
         public ICommand ToggleSectionModsCommand { get; }
+        public ICommand EnableAllSectionModsCommand { get; }
+        public ICommand DisableAllSectionModsCommand { get; }
         public ICommand CycleSeparatorLevelCommand { get; }
         public ICommand ToggleSeparatorEditCommand { get; }
         public ICommand SaveSeparatorStyleCommand { get; }
@@ -464,12 +571,15 @@ namespace PercivalMM.UI.ViewModels
             LaunchGameCommand = new RelayCommand(ExecuteLaunchGame);
             SwitchModTierCommand = new RelayCommand<InstalledModItem>(ExecuteSwitchModTier);
             SaveProfileCommand = new RelayCommand(SaveCurrentProfile);
+            RenameProfileCommand = new RelayCommand(RenameSelectedProfile);
             CloneProfileCommand = new RelayCommand(CloneSelectedProfile);
             DeleteProfileCommand = new RelayCommand(DeleteSelectedProfile);
             AddCoreSeparatorCommand = new RelayCommand(ExecuteAddCoreSeparator);
             AddBethesdaSectionsCommand = new RelayCommand(ExecuteAddBethesdaSections);
             ToggleSeparatorCollapseCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSeparatorCollapse);
             ToggleSectionModsCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSectionMods);
+            EnableAllSectionModsCommand = new RelayCommand<InstalledModItem>(sep => ExecuteSetAllSectionMods(sep, true));
+            DisableAllSectionModsCommand = new RelayCommand<InstalledModItem>(sep => ExecuteSetAllSectionMods(sep, false));
             CycleSeparatorLevelCommand = new RelayCommand<InstalledModItem>(ExecuteCycleSeparatorLevel);
             ToggleSeparatorEditCommand = new RelayCommand<InstalledModItem>(ExecuteToggleSeparatorEdit);
             SaveSeparatorStyleCommand = new RelayCommand<InstalledModItem>(SaveSeparatorStyle);
@@ -484,11 +594,16 @@ namespace PercivalMM.UI.ViewModels
             SwitchRuntimeVersionCommand = new RelayCommand(ExecuteSwitchRuntimeVersion);
             ToggleSteamUpdateLockCommand = new RelayCommand(ExecuteToggleSteamUpdateLock);
             ToggleTelemetryExpandCommand = new RelayCommand(() => IsTelemetryExpanded = !IsTelemetryExpanded);
-            ClearTelemetryCommand = new RelayCommand(() => TelemetryLogStreamText = "[Telemetry] Log cleared.");
+            ClearTelemetryCommand = new RelayCommand(() =>
+            {
+            TelemetryLogStreamText = "[Telemetry] Log cleared.";
+            });
+            DisableIncompatibleModsCommand = new RelayCommand(ExecuteDisableIncompatibleMods);
 
             ToggleNxmHandlerCommand = new RelayCommand(ExecuteToggleNxmHandler);
             AuthorizeNexusCommand = new RelayCommand(async () => await ExecuteAuthorizeNexusAsync());
                         RunSelectedProtonToolCommand = new RelayCommand(async () => await ExecuteRunSelectedProtonToolAsync());
+                        RemoveSelectedProtonToolCommand = new RelayCommand(ExecuteRemoveSelectedProtonTool);
                      ModInstaller.PromptFomodWizardAsync = async (fomodConfig) =>
          {
              async Task<bool> ShowWizardOnUiAsync()
@@ -698,6 +813,7 @@ namespace PercivalMM.UI.ViewModels
             AutoAlignModVersions = true;
             Log($"🔄 [Version Align v{_activeGameVersionNumber}] Aligning manifests, SKSE guards, and scanning Nexus for v{_activeGameVersionNumber} builds...");
             TriggerSSDScanCommand.Execute(null);
+            ScanAndFlagIncompatibleMods();
 
             if (string.IsNullOrWhiteSpace(NexusApiKey))
             {
@@ -965,7 +1081,7 @@ namespace PercivalMM.UI.ViewModels
                         ItemKind = manifest.ItemKind,
                         CategoryGroup = manifest.CategoryGroup,
                         AccentColorHex = string.IsNullOrWhiteSpace(manifest.AccentColorHex) ? "#E54E00" : manifest.AccentColorHex,
-                        SeparatorLevel = Math.Clamp(manifest.SeparatorLevel, 1, 4),
+                        SeparatorLevel = 1,
                         NexusModId = resolvedModId,
                         ModPageUrl = resolvedUrl,
                         InstalledVersion = !string.IsNullOrWhiteSpace(manifest.InstalledVersion)
@@ -1253,38 +1369,78 @@ namespace PercivalMM.UI.ViewModels
         private ObservableCollection<InstalledModItem> GetCollectionForMod(InstalledModItem mod) =>
             mod.Tier == ModTier.Assets ? AssetMods : CoreMods;
 
+        private static (int Start, int EndExclusive) GetSectionBlockRange(
+            IList<InstalledModItem> list,
+            int headerIndex)
+        {
+            int end = headerIndex + 1;
+            while (end < list.Count && !list[end].IsSeparator)
+                end++;
+            return (headerIndex, end);
+        }
+
         private void MoveModPriority(InstalledModItem? mod, int direction)
         {
             if (mod == null) return;
             var targetList = GetCollectionForMod(mod);
 
             int oldIndex = targetList.IndexOf(mod);
-            int newIndex = oldIndex + direction;
+            if (oldIndex < 0) return;
 
-            if (oldIndex < 0 || newIndex < 0 || newIndex >= targetList.Count) return;
-
-            targetList.Move(oldIndex, newIndex);
-
-            for (int i = 0; i < targetList.Count; i++)
+            if (mod.IsSeparator)
             {
-                targetList[i].Priority = i + 1;
-                if (!string.IsNullOrEmpty(targetList[i].StagingPath))
+                if (mod.SeparatorLevel != 1)
                 {
-                    var manifest = ModContainerService.LoadManifest(targetList[i].StagingPath!);
-                    if (manifest != null)
-                    {
-                        manifest.Priority = targetList[i].Priority;
-                        ModContainerService.SaveManifest(targetList[i].StagingPath!, manifest);
-                    }
+                    mod.SeparatorLevel = 1;
+                    SaveSeparatorStyle(mod);
+                }
+
+                var (blockStart, blockEnd) = GetSectionBlockRange(targetList, oldIndex);
+
+                if (direction < 0)
+                {
+                    if (blockStart == 0) return;
+
+                    int prevStart = blockStart - 1;
+                    while (prevStart > 0 && !targetList[prevStart].IsSeparator)
+                        prevStart--;
+
+                    var block = targetList.Skip(blockStart).Take(blockEnd - blockStart).ToList();
+                    for (int i = blockEnd - 1; i >= blockStart; i--)
+                        targetList.RemoveAt(i);
+
+                    for (int i = 0; i < block.Count; i++)
+                        targetList.Insert(prevStart + i, block[i]);
+
+                    FinalizePriorityReorder(targetList, mod);
+                    return;
+                }
+                else
+                {
+                    if (blockEnd >= targetList.Count) return;
+
+                    int nextBlockEnd = targetList[blockEnd].IsSeparator
+                        ? GetSectionBlockRange(targetList, blockEnd).EndExclusive
+                        : blockEnd + 1;
+
+                    var block = targetList.Skip(blockStart).Take(blockEnd - blockStart).ToList();
+                    for (int i = blockEnd - 1; i >= blockStart; i--)
+                        targetList.RemoveAt(i);
+
+                    int insertAt = Math.Clamp(nextBlockEnd - block.Count, 0, targetList.Count);
+                    for (int i = 0; i < block.Count; i++)
+                        targetList.Insert(insertAt + i, block[i]);
+
+                    FinalizePriorityReorder(targetList, mod);
+                    return;
                 }
             }
-            RecalculateSectionVisibility(CoreMods);
-            RecalculateSectionVisibility(AssetMods);
 
-            TelemetryLogStreamText += $"\n[Priority] Moved '{mod.Name}' to rank #{mod.Priority} in {mod.Tier}.";
+            int newIndex = oldIndex + direction;
+            if (newIndex < 0 || newIndex >= targetList.Count) return;
 
-            ScheduleSyncAndSave();
-            RunConflictCheck();
+            targetList.Move(oldIndex, newIndex);
+            FinalizePriorityReorder(targetList, mod);
         }
 
         private void ExecuteDeleteMod(InstalledModItem? mod)
@@ -1741,6 +1897,74 @@ namespace PercivalMM.UI.ViewModels
             Log($"💾 [Profiles] Saved state to '{captured.Name}'.");
         }
 
+        public void RenameSelectedProfile()
+        {
+            if (!Directory.Exists(DiscoveredGamePathText) || SelectedProfile == null)
+                return;
+
+            if (SelectedProfile.Name.Equals("Base", StringComparison.OrdinalIgnoreCase))
+            {
+                Log("🛡️ [Profiles] 'Base' is protected and cannot be renamed.");
+                return;
+            }
+
+            string targetName = NewProfileName.Trim();
+            if (string.IsNullOrWhiteSpace(targetName))
+            {
+                Log("⚠️ [Profiles] Type the new profile name in the box first, then click ✏️.");
+                return;
+            }
+
+            if (targetName.Equals("Base", StringComparison.OrdinalIgnoreCase) ||
+                Profiles.Any(p => p.Id != SelectedProfile.Id && p.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase)))
+            {
+                Log($"⚠️ [Profiles] A profile named '{targetName}' already exists.");
+                return;
+            }
+
+            var oldProfile = SelectedProfile;
+            string oldName = oldProfile.Name;
+            string existingId = oldProfile.Id;
+
+            // Migrate isolated save vault folder if one exists for oldName
+            try
+            {
+                string vaultsRoot = Path.Combine(DiscoveredGamePathText, ".percival_staging", "SaveVaults");
+                string oldVault = Path.Combine(vaultsRoot, string.Concat(oldName.Split(Path.GetInvalidFileNameChars())));
+                string newVault = Path.Combine(vaultsRoot, string.Concat(targetName.Split(Path.GetInvalidFileNameChars())));
+                if (Directory.Exists(oldVault) && !Directory.Exists(newVault))
+                    Directory.Move(oldVault, newVault);
+            }
+            catch { }
+
+            var updated = _profileService.CaptureCurrentState(
+                targetName,
+                SelectedGame.GameName,
+                CoreMods,
+                AssetMods,
+                existingId);
+
+            _profileService.SaveProfile(DiscoveredGamePathText, updated);
+            _profileService.DeleteProfile(DiscoveredGamePathText, oldProfile);
+            NewProfileName = string.Empty;
+
+            _isApplyingProfile = true;
+            try
+            {
+                RefreshProfiles();
+                _selectedProfile = Profiles.FirstOrDefault(p => p.Id == existingId);
+                _activeProfileName = updated.Name;
+                SaveLastActiveProfileName(updated.Name);
+                RaisePropertyChanged(nameof(SelectedProfile));
+            }
+            finally
+            {
+                _isApplyingProfile = false;
+            }
+
+            Log($"✏️ [Profiles] Renamed '{oldName}' -> '{updated.Name}'.");
+        }
+
         public void CloneSelectedProfile()
         {
             if (!Directory.Exists(DiscoveredGamePathText)) return;
@@ -2109,6 +2333,70 @@ namespace PercivalMM.UI.ViewModels
             }
         }
 
+        public async Task ReinstallOrRerunFomodAsync(InstalledModItem mod, string archivePath)
+        {
+            if (mod == null || mod.IsSeparator || !Directory.Exists(DiscoveredGamePathText)) return;
+            if (!File.Exists(archivePath))
+            {
+                Log($"⚠️ [Reinstall] Archive not found: {archivePath}");
+                return;
+            }
+
+            string originalName = mod.Name;
+            string? originalStagingPath = mod.StagingPath;
+            int originalPriority = mod.Priority;
+            bool originalEnabled = mod.IsEnabled;
+            string originalCategory = mod.CategoryGroup;
+            int? originalNexusId = mod.NexusModId;
+            string? originalUrl = mod.ModPageUrl;
+
+            BeginLoading();
+            try
+            {
+                Log($"🔄 [Reinstall / FOMOD] Re-running installer for '{originalName}' using '{Path.GetFileName(archivePath)}'...");
+
+                string cachedPath = ModInstaller.CacheArchiveForFomodRerun(archivePath, DiscoveredGamePathText);
+                await ModInstaller.InstallZipModAsync(cachedPath, DiscoveredGamePathText, SelectedGame.GameName);
+
+                // Ensure the reinstalled container preserves original slot priority, category, and Nexus link
+                string? targetDir = !string.IsNullOrEmpty(originalStagingPath) && Directory.Exists(originalStagingPath)
+                    ? originalStagingPath
+                    : ModContainerService.ResolveTargetContainerForInstall(
+                        DiscoveredGamePathText, cachedPath, originalName, originalNexusId).ContainerDir;
+
+                if (Directory.Exists(targetDir))
+                {
+                    var manifest = ModContainerService.LoadManifest(targetDir);
+                    if (manifest != null)
+                    {
+                        manifest.Priority = originalPriority;
+                        manifest.IsEnabled = originalEnabled;
+                        manifest.CategoryGroup = originalCategory;
+                        manifest.NexusModId ??= originalNexusId;
+                        if (string.IsNullOrWhiteSpace(manifest.ModPageUrl))
+                            manifest.ModPageUrl = originalUrl;
+                        manifest.SourceArchivePath = cachedPath;
+                        ModContainerService.SaveManifest(targetDir, manifest);
+                    }
+                }
+
+                ModContainerService.InvalidateContainerCache();
+                ConflictDetectorService.InvalidateCache();
+                RefreshInstalledModsGrid();
+                AutoSaveSelectedProfile();
+
+                Log($"✅ [Reinstall / FOMOD] Completed '{originalName}' in-place (Priority #{originalPriority} preserved).");
+            }
+            catch (Exception ex)
+            {
+                Log($"❌ [Reinstall Error] {ex.Message}");
+            }
+            finally
+            {
+                EndLoading();
+            }
+        }
+
         public void SetModPageUrl(InstalledModItem? mod, string? rawUrlOrModId)
         {
             if (mod == null || mod.IsSeparator) return;
@@ -2201,26 +2489,49 @@ namespace PercivalMM.UI.ViewModels
             RecalculateSectionVisibility(GetCollectionForMod(separator));
         }
 
-        private void ExecuteToggleSectionMods(InstalledModItem? separator)
+        private readonly Dictionary<string, HashSet<string>> _sectionToggleMemory = new(StringComparer.OrdinalIgnoreCase);
+
+        private static string GetSectionMemoryKey(InstalledModItem separator) =>
+            !string.IsNullOrWhiteSpace(separator.StagingPath) ? separator.StagingPath : separator.Name;
+
+        private static string GetModMemoryKey(InstalledModItem mod) =>
+            !string.IsNullOrWhiteSpace(mod.StagingPath) ? mod.StagingPath : mod.Name;
+
+        private List<InstalledModItem> GetSectionChildren(InstalledModItem separator)
         {
-            if (separator == null || !separator.IsSeparator) return;
             var list = GetCollectionForMod(separator);
             int startIdx = list.IndexOf(separator);
-            if (startIdx < 0) return;
-
             var children = new List<InstalledModItem>();
+            if (startIdx < 0) return children;
+
             for (int i = startIdx + 1; i < list.Count; i++)
             {
                 if (list[i].IsSeparator) break;
                 children.Add(list[i]);
             }
+            return children;
+        }
 
+        private void PersistSectionChildrenChanges()
+        {
+            RaiseModCountsChanged();
+            ScheduleSyncAndSave();
+            AutoSaveSelectedProfile();
+            RunConflictCheck();
+        }
+
+        private void ExecuteSetAllSectionMods(InstalledModItem? separator, bool targetState)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            var children = GetSectionChildren(separator);
             if (children.Count == 0) return;
-            bool targetState = children.Any(c => !c.IsEnabled);
 
+            int changed = 0;
             foreach (var child in children)
             {
+                if (child.IsEnabled == targetState) continue;
                 child.IsEnabled = targetState;
+                changed++;
                 if (!string.IsNullOrEmpty(child.StagingPath))
                 {
                     var manifest = ModContainerService.LoadManifest(child.StagingPath);
@@ -2231,11 +2542,73 @@ namespace PercivalMM.UI.ViewModels
                     }
                 }
             }
-            RaiseModCountsChanged();
-            ScheduleSyncAndSave();
-            AutoSaveSelectedProfile();
-            RunConflictCheck();
-            Log($"📑 [Section Toggle] {(targetState ? "Enabled" : "Disabled")} {children.Count} mod(s) under '{separator.Name}'.");
+
+            PersistSectionChildrenChanges();
+            Log($"📑 [Section {(targetState ? "Enable All" : "Disable All")}] {(targetState ? "Enabled" : "Disabled")} {changed} mod(s) in '{separator.Name}'.");
+        }
+
+        private void ExecuteToggleSectionMods(InstalledModItem? separator)
+        {
+            if (separator == null || !separator.IsSeparator) return;
+            var children = GetSectionChildren(separator);
+            if (children.Count == 0) return;
+
+            string secKey = GetSectionMemoryKey(separator);
+            var currentlyEnabled = children.Where(c => c.IsEnabled).ToList();
+
+            if (currentlyEnabled.Count > 0)
+            {
+                // Save exact active selection snapshot before turning this section off
+                _sectionToggleMemory[secKey] = new HashSet<string>(
+                    currentlyEnabled.Select(GetModMemoryKey),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var child in currentlyEnabled)
+                {
+                    child.IsEnabled = false;
+                    if (!string.IsNullOrEmpty(child.StagingPath))
+                    {
+                        var manifest = ModContainerService.LoadManifest(child.StagingPath);
+                        if (manifest != null)
+                        {
+                            manifest.IsEnabled = false;
+                            ModContainerService.SaveManifest(child.StagingPath, manifest);
+                        }
+                    }
+                }
+
+                PersistSectionChildrenChanges();
+                Log($"🔀 [Section Toggle] Turned OFF {currentlyEnabled.Count} active mod(s) in '{separator.Name}' (saved selection snapshot).");
+            }
+            else
+            {
+                // Restore exact saved selection if available; otherwise enable all in this section
+                bool hasSnapshot = _sectionToggleMemory.TryGetValue(secKey, out var savedKeys) && savedKeys.Count > 0;
+                int restored = 0;
+
+                foreach (var child in children)
+                {
+                    bool shouldEnable = !hasSnapshot || savedKeys!.Contains(GetModMemoryKey(child));
+                    if (!shouldEnable || child.IsEnabled) continue;
+
+                    child.IsEnabled = true;
+                    restored++;
+                    if (!string.IsNullOrEmpty(child.StagingPath))
+                    {
+                        var manifest = ModContainerService.LoadManifest(child.StagingPath);
+                        if (manifest != null)
+                        {
+                            manifest.IsEnabled = true;
+                            ModContainerService.SaveManifest(child.StagingPath, manifest);
+                        }
+                    }
+                }
+
+                PersistSectionChildrenChanges();
+                Log(hasSnapshot
+                    ? $"🔀 [Section Toggle] Restored {restored} previously active mod(s) in '{separator.Name}'."
+                    : $"🔀 [Section Toggle] Enabled {restored} mod(s) in '{separator.Name}'.");
+            }
         }
 
                 private static void RecalculateSectionVisibility(IEnumerable<InstalledModItem> items)
@@ -2302,6 +2675,46 @@ namespace PercivalMM.UI.ViewModels
             int oldIndex = sourceList.IndexOf(source);
             int newIndex = targetList.IndexOf(target);
             if (oldIndex < 0 || newIndex < 0 || oldIndex == newIndex) return;
+
+            if (source.IsSeparator)
+            {
+                if (source.SeparatorLevel != 1)
+                {
+                    source.SeparatorLevel = 1;
+                    SaveSeparatorStyle(source);
+                }
+
+                var (blockStart, blockEnd) = GetSectionBlockRange(sourceList, oldIndex);
+                if (newIndex >= blockStart && newIndex < blockEnd) return;
+
+                int targetSectionStart = newIndex;
+                for (int i = newIndex; i >= 0; i--)
+                {
+                    if (sourceList[i].IsSeparator)
+                    {
+                        targetSectionStart = i;
+                        break;
+                    }
+                }
+
+                int insertBeforeIndex = targetSectionStart > blockStart
+                    ? GetSectionBlockRange(sourceList, targetSectionStart).EndExclusive
+                    : targetSectionStart;
+
+                var block = sourceList.Skip(blockStart).Take(blockEnd - blockStart).ToList();
+                for (int i = blockEnd - 1; i >= blockStart; i--)
+                    sourceList.RemoveAt(i);
+
+                int finalInsert = insertBeforeIndex > blockStart
+                    ? Math.Clamp(insertBeforeIndex - block.Count, 0, sourceList.Count)
+                    : Math.Clamp(insertBeforeIndex, 0, sourceList.Count);
+
+                for (int i = 0; i < block.Count; i++)
+                    sourceList.Insert(finalInsert + i, block[i]);
+
+                FinalizePriorityReorder(sourceList, source);
+                return;
+            }
 
             sourceList.Move(oldIndex, newIndex);
             FinalizePriorityReorder(sourceList, source);
@@ -2464,6 +2877,22 @@ namespace PercivalMM.UI.ViewModels
             Log($"🛠️ [Proton Tools] Registered custom tool: '{Path.GetFileName(exePath)}'.");
         }
 
+        private void ExecuteRemoveSelectedProtonTool()
+        {
+            if (SelectedProtonTool == null || !Directory.Exists(DiscoveredGamePathText)) return;
+
+            var tool = SelectedProtonTool;
+            bool removed = ProtonToolRunnerService.RemoveCustomTool(DiscoveredGamePathText, tool);
+            if (!removed)
+            {
+                Log($"⚠️ [Proton Tools] '{tool.Name}' is an auto-detected tool (only '(Custom)' tools can be deleted from the list).");
+                return;
+            }
+
+            RefreshDetectedProtonTools();
+            Log($"🗑️ [Proton Tools] Removed custom tool: '{tool.Name}'.");
+        }
+
         private async Task ExecuteRunSelectedProtonToolAsync()
         {
             if (SelectedProtonTool == null || !Directory.Exists(DiscoveredGamePathText))
@@ -2530,6 +2959,75 @@ namespace PercivalMM.UI.ViewModels
                 }
                 catch (OperationCanceledException) { }
             }, token);
+        }
+
+        private void ScanAndFlagIncompatibleMods()
+        {
+            foreach (var m in CoreMods) m.IncompatibilityReason = string.Empty;
+            foreach (var m in AssetMods) m.IncompatibilityReason = string.Empty;
+
+            if (!Directory.Exists(DiscoveredGamePathText))
+            {
+                IncompatibleModCount = 0;
+                return;
+            }
+
+            var issuesMap = VersionAlignerService.ScanForIncompatibleMods(
+                DiscoveredGamePathText,
+                _activeGameVersionNumber,
+                CoreMods.Concat(AssetMods));
+
+            int flagged = 0;
+            foreach (var mod in CoreMods.Concat(AssetMods))
+            {
+                string? key = !string.IsNullOrEmpty(mod.StagingPath) ? mod.StagingPath : mod.FolderPath;
+                if (!string.IsNullOrEmpty(key) && issuesMap.TryGetValue(key, out var reasons))
+                {
+                    mod.IncompatibilityReason = string.Join("\n• ", reasons.Prepend("Incompatible with active runtime / Skyrim SE:"));
+                    flagged++;
+                    Log($"❌ [Incompatible Mod] '{mod.Name}' — {string.Join("; ", reasons)}");
+                }
+            }
+
+            IncompatibleModCount = flagged;
+            if (flagged > 0)
+            {
+                Log($"🚨 [CTD Blocker Scan] Found {flagged} incompatible mod(s) flagged in RED. Click '🛑 Disable Incompatible ({flagged})' to turn them off.");
+            }
+        }
+
+        private void ExecuteDisableIncompatibleMods()
+        {
+            var targets = CoreMods.Concat(AssetMods)
+                .Where(m => !m.IsSeparator && m.IsEnabled && m.IsVersionIncompatible)
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                IncompatibleModCount = 0;
+                return;
+            }
+
+            foreach (var mod in targets)
+            {
+                mod.IsEnabled = false;
+                mod.IncompatibilityReason = string.Empty;
+                if (!string.IsNullOrEmpty(mod.StagingPath))
+                {
+                    var manifest = ModContainerService.LoadManifest(mod.StagingPath);
+                    if (manifest != null)
+                    {
+                        manifest.IsEnabled = false;
+                        ModContainerService.SaveManifest(mod.StagingPath, manifest);
+                    }
+                }
+                Log($"🛑 [Disabled Blocker] Turned off '{mod.Name}'.");
+            }
+
+            IncompatibleModCount = 0;
+            RaiseModCountsChanged();
+            ScheduleSyncAndSave();
+            RunConflictCheck();
         }
 
         private void RunConflictCheck()
