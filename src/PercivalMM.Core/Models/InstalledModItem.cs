@@ -54,7 +54,6 @@ namespace PercivalMM.Core.Models
             }
         }
 
-
         private bool _isEnabled;
         public bool IsEnabled
         {
@@ -64,6 +63,21 @@ namespace PercivalMM.Core.Models
                 if (_isEnabled != value)
                 {
                     _isEnabled = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private bool _isBatchSelected;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsBatchSelected
+        {
+            get => _isBatchSelected;
+            set
+            {
+                if (_isBatchSelected != value)
+                {
+                    _isBatchSelected = value;
                     OnPropertyChanged();
                 }
             }
@@ -279,6 +293,62 @@ namespace PercivalMM.Core.Models
         public string InstalledDateTooltip => InstalledAtUtc.HasValue
             ? $"Installed: {InstalledAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
             : "Install date unknown";
+
+        private int _rigImpactBlocks = 1;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public int RigImpactBlocks
+        {
+            get => _rigImpactBlocks;
+            set
+            {
+                int clamped = Math.Clamp(value, 1, 3);
+                if (_rigImpactBlocks != clamped)
+                {
+                    _rigImpactBlocks = clamped;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(RigPip2BackgroundHex));
+                    OnPropertyChanged(nameof(RigPip3BackgroundHex));
+                }
+            }
+        }
+
+        private string _rigImpactColorHex = "#4ADE80";
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string RigImpactColorHex
+        {
+            get => _rigImpactColorHex;
+            set
+            {
+                if (_rigImpactColorHex != value)
+                {
+                    _rigImpactColorHex = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(RigPip2BackgroundHex));
+                    OnPropertyChanged(nameof(RigPip3BackgroundHex));
+                }
+            }
+        }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string RigPip2BackgroundHex => RigImpactBlocks >= 2 ? RigImpactColorHex : "#1f1f27";
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string RigPip3BackgroundHex => RigImpactBlocks >= 3 ? RigImpactColorHex : "#1f1f27";
+
+        private string _rigImpactTooltip = "⚖️ Mod Rig Impact: LIGHT (1/3)";
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string RigImpactTooltip
+        {
+            get => _rigImpactTooltip;
+            set
+            {
+                if (_rigImpactTooltip != value)
+                {
+                    _rigImpactTooltip = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
 
         private int _separatorLevel = 1;
         public int SeparatorLevel

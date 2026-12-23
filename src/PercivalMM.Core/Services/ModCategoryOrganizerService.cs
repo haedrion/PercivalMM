@@ -22,14 +22,38 @@ public static class ModCategoryOrganizerService
     {
         ("01. CORE & ENGINE FIXES", "#EF4444", new[] { "early_loaders", "bugfixes", "utilities", "skse" }),
         ("02. USER INTERFACE & HUD", "#38BDF8", new[] { "ui", "hud", "interface", "menus" }),
-        ("03. GAMEPLAY, MAGIC & PERKS", "#A855F7", new[] { "gameplay", "magic", "perks", "overhauls", "immersion" }),
-        ("04. ANIMATIONS & COMBAT", "#F97316", new[] { "combat", "animations", "behavior", "movement" }),
-        ("05. NPCs, FOLLOWERS & CHARACTER", "#EC4899", new[] { "npcs", "followers", "appearance", "character", "body" }),
-        ("06. CITIES, TOWNS & WORLDSPACE", "#22C55E", new[] { "worldspace", "towns", "cities", "locations", "interiors", "dungeons" }),
-        ("07. VISUALS, LIGHTING & TEXTURES", "#EAB308", new[] { "lighting", "weather", "visuals", "textures", "models", "audio", "water" }),
-        ("08. PATCHES & LATE LOADERS", "#94A3B8", new[] { "patches", "late_loaders", "post_process", "dynamic_patches" }),
-        ("09. GENERATED OUTPUTS", "#06B6D4", new[] { "generated_outputs" })
+        ("03. GAMEPLAY, COMBAT & MAGIC", "#A855F7", new[] { "gameplay", "magic", "perks", "overhauls", "immersion", "combat" }),
+        ("04. ANIMATIONS & SKELETONS (OAR / DAR / NEMESIS)", "#F97316", new[] { "animations", "behavior", "movement" }),
+        ("05. CHARACTERS, BODY, HAIR & NPCS", "#EC4899", new[] { "npcs", "followers", "appearance", "character", "body" }),
+        ("06. ARMOR, WEAPONS & GEAR", "#F59E0B", new[] { "armor", "weapons", "items", "clothing", "equipment" }),
+        ("07. CITIES, TOWNS & WORLDSPACE", "#22C55E", new[] { "worldspace", "towns", "cities", "locations", "interiors", "dungeons" }),
+        ("08A. BASE TEXTURES, SMIM & ARCHITECTURE", "#EAB308", new[] { "models", "textures", "architecture" }),
+        ("08B. FLORA, TREES, LANDSCAPE & WATER", "#14B8A6", new[] { "water", "landscape", "flora", "grass" }),
+        ("08C. WEATHER, ATMOSPHERE & VOLUMETRICS", "#06B6D4", new[] { "weather", "atmosphere" }),
+        ("08D. LIGHTING, EMBERS, ENB LIGHTS & PATCHES", "#FB923C", new[] { "lighting", "enb" }),
+        ("09. AUDIO, QUESTS & CONFLICT PATCHES", "#94A3B8", new[] { "audio", "quests", "patches", "late_loaders", "post_process", "dynamic_patches" }),
+        ("10. GENERATED OUTPUTS", "#38BDF8", new[] { "generated_outputs" })
     };
+
+    private static readonly HashSet<string> ManagedSectionTitles = new(
+        CanonicalSections.Select(s => s.SectionTitle).Concat(new[]
+        {
+            "03. GAMEPLAY, MAGIC & PERKS",
+            "04. ANIMATIONS & COMBAT",
+            "05. NPCs, FOLLOWERS & CHARACTER",
+            "06. CITIES, TOWNS & WORLDSPACE",
+            "07. VISUALS, LIGHTING & TEXTURES",
+            "08. PATCHES & LATE LOADERS",
+            "08. OVERWRITE",
+            "09. GENERATED OUTPUTS",
+            "04. NPCS, FOLLOWERS & QUESTS",
+            "05. VISUALS, LIGHTING & TEXTURES",
+            "06. AUDIO & CONFLICT PATCHES"
+        }),
+        StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsManagedTemplateSection(string sectionName) =>
+        ManagedSectionTitles.Contains(sectionName.Trim());
 
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -44,14 +68,49 @@ public static class ModCategoryOrganizerService
         var pinnedTop = new List<InstalledModItem>();
         var existingSeparators = new Dictionary<string, InstalledModItem>(StringComparer.OrdinalIgnoreCase);
         var modsToOrganize = new List<InstalledModItem>();
+        var customSectionBlocks = new List<(InstalledModItem Header, List<InstalledModItem> Children)>();
+
+        var buckets = CanonicalSections.ToDictionary(
+            s => s.SectionTitle,
+            _ => new List<InstalledModItem>(),
+            StringComparer.OrdinalIgnoreCase);
+
+        string? currentCanonicalTitle = null;
+        List<InstalledModItem>? currentCustomChildren = null;
 
         foreach (var item in coreMods.OrderBy(m => m.Priority))
         {
             if (item.IsSeparator)
             {
                 string key = item.Name.Trim();
-                if (!existingSeparators.ContainsKey(key))
-                    existingSeparators[key] = item;
+                if (IsManagedTemplateSection(key))
+                {
+                    currentCustomChildren = null;
+
+                    var matchedCanonical = CanonicalSections.FirstOrDefault(c =>
+                        c.SectionTitle.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+                    if (!string.IsNullOrEmpty(matchedCanonical.SectionTitle))
+                    {
+                        currentCanonicalTitle = matchedCanonical.SectionTitle;
+                        if (!existingSeparators.ContainsKey(key))
+                            existingSeparators[key] = item;
+                    }
+                    else
+                    {
+                        currentCanonicalTitle = null;
+                        if (!string.IsNullOrEmpty(item.StagingPath) && Directory.Exists(item.StagingPath))
+                        {
+                            try { Directory.Delete(item.StagingPath, recursive: true); } catch { }
+                        }
+                    }
+                }
+                else
+                {
+                    currentCanonicalTitle = null;
+                    currentCustomChildren = new List<InstalledModItem>();
+                    customSectionBlocks.Add((item, currentCustomChildren));
+                }
                 continue;
             }
 
@@ -61,13 +120,16 @@ public static class ModCategoryOrganizerService
                 continue;
             }
 
+            // Checked (enabled) mods inside a CUSTOM user section stay LOCKED there;
+            // Unchecked mods (or mods in built-in template sections) route to their suggested sub-section.
+            if (item.IsEnabled && currentCustomChildren != null)
+            {
+                currentCustomChildren.Add(item);
+                continue;
+            }
+
             modsToOrganize.Add(item);
         }
-
-        var buckets = CanonicalSections.ToDictionary(
-            s => s.SectionTitle,
-            _ => new List<InstalledModItem>(),
-            StringComparer.OrdinalIgnoreCase);
 
         int lootMatches = 0;
 
@@ -113,12 +175,19 @@ public static class ModCategoryOrganizerService
             sepItem.IsCollapsed = false;
             finalOrdered.Add(sepItem);
 
-            var sortedSectionMods = sectionTitle.Equals("09. GENERATED OUTPUTS", StringComparison.OrdinalIgnoreCase)
+            var sortedSectionMods = sectionTitle.Equals("10. GENERATED OUTPUTS", StringComparison.OrdinalIgnoreCase)
                 ? sectionMods.OrderBy(GetGeneratedOutputOrder).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-                : sectionMods.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
+                : sectionMods.OrderBy(GetIntraSectionWeight).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
 
             foreach (var m in sortedSectionMods)
                 finalOrdered.Add(m);
+        }
+
+        // Preserve all user-created custom sections & their mods untouched at the bottom
+        foreach (var (customHeader, customChildren) in customSectionBlocks)
+        {
+            finalOrdered.Add(customHeader);
+            finalOrdered.AddRange(customChildren);
         }
 
         for (int i = 0; i < finalOrdered.Count; i++)
@@ -187,33 +256,67 @@ public static class ModCategoryOrganizerService
             }
         }
 
-        // Generated Tool Outputs (always pinned at the very bottom in exact overwrite order)
+        // 10. Generated Tool Outputs
         if (ContainsAny(name, "fnis output", "nemesis output", "pandora output", "bodyslide output", "[generated]", "overwrite"))
-            return ("09. GENERATED OUTPUTS", false);
+            return ("10. GENERATED OUTPUTS", false);
 
-        // Name + File-Content Heuristics
-        if (ContainsAny(name, "patch", "synthesis", "bashed", "conflict resolution", " - ", "cc)"))
-            return ("08. PATCHES & LATE LOADERS", false);
+        // 08D. Lighting, Embers & ENB Lights (must come before generic "patch" check so ELFX Shadows/Fixes stay in 08D)
+        if (ContainsAny(name, "elfx", "lux", "embers", "enb light", "enb helper", "enb extender", "particle light", "particle enabled", "window shadows", "relighting", "luminosity", "luxon beacon"))
+            return ("08D. LIGHTING, EMBERS, ENB LIGHTS & PATCHES", false);
 
+        // 08C. Weather, Atmosphere & Volumetrics
+        if (ContainsAny(name, "weather", "dolomite", "obsidian", "cathedral", "nat.", "evlas", "volumetric", "dust by", "cloud", "fog", "sky "))
+            return ("08C. WEATHER, ATMOSPHERE & VOLUMETRICS", false);
+
+        // 08B. Flora, Trees, Landscape & Water (avoid bare "ice" which matches "Voiced" / "Officer")
+        if (ContainsAny(name, "water for enb", "realistic water", "flora", "grass", "tree", "veydogolt", "juniper", "folkva", "majestic mountains", "landscape", "snow", "icicle", "glacier"))
+            return ("08B. FLORA, TREES, LANDSCAPE & WATER", false);
+
+        // 08A. Base Textures, SMIM & Architecture
+        if (ContainsAny(name, "smim", "static mesh", "skyland", "skyrim 202x", "parallax", "texture", "2k", "4k", "1k", "gradient", "blended roads", "architecture", "ruins clutter"))
+            return ("08A. BASE TEXTURES, SMIM & ARCHITECTURE", false);
+
+        // 09. Audio, Quests & Conflict Patches
+        if (ContainsAny(name, "patch", "synthesis", "bashed", "conflict resolution", " - ", "cc)", "sound", "audio", "music", "quest", "beyond skyrim", "bruma", "vigilant", "wyrmstooth"))
+            return ("09. AUDIO, QUESTS & CONFLICT PATCHES", false);
+
+        // 01. Core & Engine Fixes
         if (hasDll || ContainsAny(name, "skse", "engine fixes", "papyrus", "jcontainers", "po3", "powerofthree", "consoleutil", "fisses", "bug fix", "crash", "memory", "tweaks", "extender", "framework", "library", "behaviordatainjector", "spid", "kid "))
             return ("01. CORE & ENGINE FIXES", false);
 
-        if (hasSwf || ContainsAny(name, "skyui", "nordic ui", "hud", "menu", "compass", "minimap", "truehud", "dialogue", "widget", "font", "mcm ", "morehud", "quickloot", "racemenu"))
+        // 02. User Interface & HUD
+        if (hasSwf || ContainsAny(name, "skyui", "nordic ui", "edge ui", "hud", "menu", "compass", "minimap", "truehud", "dialogue", "widget", "font", "mcm ", "morehud", "quickloot", "racemenu"))
             return ("02. USER INTERFACE & HUD", false);
 
-        if (hasHkx || ContainsAny(name, "animation", "dar ", "oar ", "open animation", "nemesis", "pandora", "xp32", "xpmsse", "combat", "precision", "valhalla", "dodge", "mco", "bfco", "archery", "jump", "evg", "smoothcam", "true directional", "tdm"))
-            return ("04. ANIMATIONS & COMBAT", false);
+        // 04. Animations & Skeletons (OAR / DAR / Nemesis)
+        if (hasHkx || ContainsAny(name, "animation", "dar ", "oar ", "open animation", "nemesis", "pandora", "xp32", "xpmsse", "skeleton", "vanargand", "leviathan", "goetia", "verolevi", "jump", "evg", "smoothcam", "true directional", "tdm", "mco", "bfco", "dodge"))
+            return ("04. ANIMATIONS & SKELETONS (OAR / DAR / NEMESIS)", false);
 
-        if (ContainsAny(name, "jk's", "jks ", "city", "cities", "town", "village", "outskirts", "interior", "college of winterhold", "whiterun", "solitude", "riften", "windhelm", "markarth", "dawnstar", "falkreath", "morthal", "winterhold", "riverwood", "high hrothgar", "fort dawnguard", "castle volkihar", "dungeon", "ruins", "worldspace"))
-            return ("06. CITIES, TOWNS & WORLDSPACE", false);
+        // 06. Armor, Weapons & Gear
+        if (ContainsAny(name, "armor", "armour", "weapon", "sword", "bow", "shield", "outfit", "dress", "robe", "cloak", "scabbard", "bladedancer", "inquisitor", "sonja", "raven", "casca"))
+            return ("06. ARMOR, WEAPONS & GEAR", false);
 
-        if (ContainsAny(name, "follower", "npc", "bijin", "pandorable", "kalilies", "ks hair", "hairs", "eyes", "brows", "skin", "cbbe", "3ba", "himbo", "bodyslide", "cbpc", "hdt-smp", "smp", "wench", "wenches", "guard", "citizen", "ai overhaul", "immersive citizens"))
-            return ("05. NPCs, FOLLOWERS & CHARACTER", false);
+        // 07. Cities, Towns & Worldspace
+        if (ContainsAny(name, "jk's", "jks ", "city", "cities", "town", "village", "outskirts", "interior", "college of winterhold", "whiterun", "solitude", "riften", "windhelm", "markarth", "dawnstar", "falkreath", "morthal", "winterhold", "riverwood", "high hrothgar", "fort dawnguard", "castle volkihar", "dungeon", "worldspace", "bluepalaceterrace"))
+            return ("07. CITIES, TOWNS & WORLDSPACE", false);
 
-        if ((!hasEsp && hasTexturesOrMeshes) || ContainsAny(name, "texture", "2k", "4k", "1k", "mesh", "smim", "lux", "elfx", "enb", "weather", "cathedral", "obsidian", "nat.", "water for enb", "realistic water", "embers", "fire", "flora", "grass", "tree", "folkva", "majestic mountains", "blended roads", "sound", "audio", "music"))
-            return ("07. VISUALS, LIGHTING & TEXTURES", false);
+        // 05. Characters, Body, Hair & NPCs
+        if (ContainsAny(name, "follower", "npc", "bijin", "pandorable", "kalilies", "pride of skyrim", "ks hair", "hair", "eyes", "brows", "skin", "cbbe", "3ba", "himbo", "bodyslide", "cbpc", "hdt-smp", "smp", "wench", "wenches", "guard", "citizen", "ai overhaul", "immersive citizens", "cotr", "charmers"))
+            return ("05. CHARACTERS, BODY, HAIR & NPCS", false);
 
-        return ("03. GAMEPLAY, MAGIC & PERKS", false);
+        if (!hasEsp && hasTexturesOrMeshes)
+            return ("08A. BASE TEXTURES, SMIM & ARCHITECTURE", false);
+
+        return ("03. GAMEPLAY, COMBAT & MAGIC", false);
+    }
+
+    private static int GetIntraSectionWeight(InstalledModItem mod)
+    {
+        if (ContainsAny(mod.Name, "framework", "resource", "base", "core", "library", "extender", "helper", "replacer"))
+            return 1;
+        if (ContainsAny(mod.Name, "patch", "fix", "addon", "add-on", "shadows", "enhancer", "particle", "compatibility", "esl"))
+            return 3;
+        return 2;
     }
 
     private static string MapLootGroupToSection(string lootGroup)
@@ -224,11 +327,14 @@ public static class ModCategoryOrganizerService
             if (groups.Any(k => g.Contains(k, StringComparison.OrdinalIgnoreCase)))
                 return sectionTitle;
         }
-        if (g.Contains("patch") || g.Contains("late")) return "08. PATCHES & LATE LOADERS";
+        if (g.Contains("patch") || g.Contains("late") || g.Contains("audio")) return "09. AUDIO, QUESTS & CONFLICT PATCHES";
         if (g.Contains("fix") || g.Contains("core")) return "01. CORE & ENGINE FIXES";
-        if (g.Contains("light") || g.Contains("weather") || g.Contains("visual")) return "07. VISUALS, LIGHTING & TEXTURES";
-        if (g.Contains("town") || g.Contains("city") || g.Contains("world")) return "06. CITIES, TOWNS & WORLDSPACE";
-        return "03. GAMEPLAY, MAGIC & PERKS";
+        if (g.Contains("light")) return "08D. LIGHTING, EMBERS, ENB LIGHTS & PATCHES";
+        if (g.Contains("weather")) return "08C. WEATHER, ATMOSPHERE & VOLUMETRICS";
+        if (g.Contains("water") || g.Contains("landscape")) return "08B. FLORA, TREES, LANDSCAPE & WATER";
+        if (g.Contains("visual") || g.Contains("texture")) return "08A. BASE TEXTURES, SMIM & ARCHITECTURE";
+        if (g.Contains("town") || g.Contains("city") || g.Contains("world")) return "07. CITIES, TOWNS & WORLDSPACE";
+        return "03. GAMEPLAY, COMBAT & MAGIC";
     }
 
     private static bool ContainsAny(string text, params string[] tokens)

@@ -30,6 +30,278 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, OnModRowDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnModRowDragLeave);
         AddHandler(DragDrop.DropEvent, OnModRowDrop);
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is MainWindowViewModel vm)
+            {
+                vm.ConfirmBulkToggleAsync = ShowConfirmBulkToggleDialogAsync;
+            }
+        };
+    }
+
+    private async Task<bool> ShowConfirmBulkToggleDialogAsync(bool enableAll, int modCount, string profileName)
+    {
+        bool approved = false;
+        string actionWord = enableAll ? "ENABLE ALL" : "DISABLE ALL";
+        string accentHex = enableAll ? "#22c55e" : "#E54E00";
+
+        var confirmBtn = new Button
+        {
+            Content = enableAll ? $"✅ Yes, Enable All ({modCount})" : $"⚠️ Yes, Disable All ({modCount})",
+            Background = Brush.Parse(accentHex),
+            Foreground = Brushes.White,
+            FontWeight = Avalonia.Media.FontWeight.Bold,
+            Padding = new Thickness(12, 6)
+        };
+
+        var cancelBtn = new Button
+        {
+            Content = "Cancel",
+            Background = Brush.Parse("#27272a"),
+            Foreground = Brush.Parse("#e4e4e7"),
+            Padding = new Thickness(12, 6)
+        };
+
+        var dialog = new Window
+        {
+            Title = $"Confirm Global {actionWord}",
+            Width = 460,
+            Height = 195,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false,
+            Background = Brush.Parse("#1e1e24"),
+            Content = new StackPanel
+            {
+                Margin = new Thickness(18),
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"Are you sure you want to {actionWord} ({modCount} mods) in profile '{profileName}'?\n\nTip: Use a section header's toggle button if you only want to toggle one section. You can also click '↩️ Undo' immediately afterward.",
+                        Foreground = Brush.Parse("#f4f4f5"),
+                        FontSize = 12.5,
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Avalonia.Layout.Orientation.Horizontal,
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancelBtn, confirmBtn }
+                    }
+                }
+            }
+        };
+
+        confirmBtn.Click += (_, _) => { approved = true; dialog.Close(); };
+        cancelBtn.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(this);
+        return approved;
+    }
+
+    private async void OnRestoreProfileHistoryClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm || vm.SelectedProfile == null) return;
+
+        var snapshots = vm.GetSelectedProfileHistory();
+        if (snapshots.Count == 0)
+        {
+            vm.TelemetryLogStreamText = $"ℹ️ [Profile History] No prior snapshots saved yet for '{vm.SelectedProfile.Name}'.\n{vm.TelemetryLogStreamText}";
+            return;
+        }
+
+        var listBox = new ListBox
+        {
+            ItemsSource = snapshots,
+            SelectedIndex = 0,
+            Height = 290,
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#f5f5f6")
+        };
+
+        var modFilterBox = new TextBox
+        {
+            Watermark = "🔍 Filter enabled mods in snapshot...",
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#f5f5f6"),
+            FontSize = 11.5
+        };
+
+        var enabledModsViewer = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            Height = 258,
+            Background = Brush.Parse("#121216"),
+            BorderBrush = Brush.Parse("#3f3f46"),
+            Foreground = Brush.Parse("#d4d4d8"),
+            FontSize = 11.5,
+            TextWrapping = Avalonia.Media.TextWrapping.NoWrap
+        };
+
+        void RefreshEnabledViewer()
+        {
+            if (listBox.SelectedItem is not ProfileService.ProfileHistorySnapshot snap)
+            {
+                enabledModsViewer.Text = string.Empty;
+                return;
+            }
+
+            string q = modFilterBox.Text?.Trim() ?? string.Empty;
+            var filtered = string.IsNullOrEmpty(q)
+                ? snap.EnabledModNames
+                : snap.EnabledModNames.Where(n => n.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            var lines = filtered.Select((name, idx) => $"{idx + 1}. {name}").ToList();
+            if (snap.EnabledRootNames.Count > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add("=== [Root] ENB & ReShade ===");
+                lines.AddRange(snap.EnabledRootNames.Select(r => $"• {r}"));
+            }
+
+            enabledModsViewer.Text = lines.Count > 0
+                ? string.Join(Environment.NewLine, lines)
+                : "(No matching enabled mods in this snapshot)";
+        }
+
+        listBox.SelectionChanged += (_, _) => RefreshEnabledViewer();
+        modFilterBox.TextChanged += (_, _) => RefreshEnabledViewer();
+        RefreshEnabledViewer();
+
+        var pinBtn = new Button
+        {
+            Content = "⭐ Pin / Unpin",
+            Background = Brush.Parse("#27272a"),
+            BorderBrush = Brush.Parse("#fbbf24"),
+            BorderThickness = new Thickness(1),
+            Foreground = Brush.Parse("#fbbf24"),
+            FontWeight = Avalonia.Media.FontWeight.SemiBold,
+            Padding = new Thickness(10, 6)
+        };
+
+        var copyListBtn = new Button
+        {
+            Content = "📋 Copy Enabled List",
+            Background = Brush.Parse("#27272a"),
+            BorderBrush = Brush.Parse("#38bdf8"),
+            BorderThickness = new Thickness(1),
+            Foreground = Brush.Parse("#38bdf8"),
+            Padding = new Thickness(10, 6)
+        };
+
+        var restoreBtn = new Button
+        {
+            Content = "⏪ Restore Selected Snapshot",
+            Background = Brush.Parse("#E54E00"),
+            Foreground = Brushes.White,
+            FontWeight = Avalonia.Media.FontWeight.Bold,
+            Padding = new Thickness(12, 6)
+        };
+
+        var cancelBtn = new Button
+        {
+            Content = "Close",
+            Background = Brush.Parse("#27272a"),
+            Foreground = Brush.Parse("#e4e4e7"),
+            Padding = new Thickness(10, 6)
+        };
+
+        var columnsGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("310, 12, *")
+        };
+
+        var leftCol = new StackPanel
+        {
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = "Saved Snapshots (⭐ = Protected):", Foreground = Brush.Parse("#a1a1aa"), FontSize = 11.5, FontWeight = Avalonia.Media.FontWeight.Bold },
+                listBox
+            }
+        };
+        Grid.SetColumn(leftCol, 0);
+
+        var rightCol = new StackPanel
+        {
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = "Enabled Mods in Selected Snapshot:", Foreground = Brush.Parse("#a1a1aa"), FontSize = 11.5, FontWeight = Avalonia.Media.FontWeight.Bold },
+                modFilterBox,
+                enabledModsViewer
+            }
+        };
+        Grid.SetColumn(rightCol, 2);
+
+        columnsGrid.Children.Add(leftCol);
+        columnsGrid.Children.Add(rightCol);
+
+        var dialog = new Window
+        {
+            Title = $"Profile History & Enabled Mod Viewer — {vm.SelectedProfile.Name}",
+            Width = 840,
+            Height = 435,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = true,
+            Background = Brush.Parse("#1e1e24"),
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16),
+                Spacing = 10,
+                Children =
+                {
+                    columnsGrid,
+                    new StackPanel
+                    {
+                        Orientation = Avalonia.Layout.Orientation.Horizontal,
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { pinBtn, copyListBtn, cancelBtn, restoreBtn }
+                    }
+                }
+            }
+        };
+
+        pinBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is ProfileService.ProfileHistorySnapshot snap)
+            {
+                string updatedPath = vm.TogglePinSelectedProfileHistory(snap.FilePath);
+                var updatedList = vm.GetSelectedProfileHistory();
+                listBox.ItemsSource = updatedList;
+                int newIdx = updatedList.FindIndex(s => s.FilePath.Equals(updatedPath, StringComparison.OrdinalIgnoreCase));
+                listBox.SelectedIndex = newIdx >= 0 ? newIdx : 0;
+            }
+        };
+
+        copyListBtn.Click += async (_, _) =>
+        {
+            var topLevel = TopLevel.GetTopLevel(this);
+            if (topLevel?.Clipboard != null && !string.IsNullOrWhiteSpace(enabledModsViewer.Text))
+            {
+                await topLevel.Clipboard.SetTextAsync(enabledModsViewer.Text);
+                vm.TelemetryLogStreamText = $"📋 [Profile History] Copied enabled mod list to clipboard.\n{vm.TelemetryLogStreamText}";
+            }
+        };
+
+        restoreBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is ProfileService.ProfileHistorySnapshot snap)
+            {
+                vm.RestoreSelectedProfileHistory(snap.FilePath);
+                dialog.Close();
+            }
+        };
+
+        cancelBtn.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(this);
     }
 
     private void OnSwatchClicked(object? sender, RoutedEventArgs e)
@@ -46,6 +318,19 @@ public partial class MainWindow : Window
 
     private void OnModRowPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed &&
+            sender is Border rightClickBorder &&
+            rightClickBorder.DataContext is InstalledModItem rightClickMod &&
+            DataContext is MainWindowViewModel rightClickVm)
+        {
+            var menu = rightClickBorder.ContextMenu ?? new ContextMenu();
+            BuildModContextMenu(menu, rightClickMod, rightClickVm, includeLinkActions: true);
+            rightClickBorder.ContextMenu = menu;
+            menu.Open(rightClickBorder);
+            e.Handled = true;
+            return;
+        }
+
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (e.Source is Visual v &&
             (v.FindAncestorOfType<Button>(true) != null ||
@@ -61,6 +346,19 @@ public partial class MainWindow : Window
             _dragStartPoint = e.GetPosition(this);
             _dragCandidate = item;
             _isDraggingMod = false;
+        }
+    }
+
+    private async void OnModReinstallButtonClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control ctrl &&
+            ctrl.DataContext is InstalledModItem mod &&
+            DataContext is MainWindowViewModel vm)
+        {
+            string? cachedArchive = Directory.Exists(vm.DiscoveredGamePathText)
+                ? ModInstaller.TryFindArchiveForMod(vm.DiscoveredGamePathText, mod, vm.SelectedGame.GameName)
+                : null;
+            await PromptAndReinstallModAsync(mod, vm, cachedArchive);
         }
     }
 
@@ -162,6 +460,43 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnBatchMoveSelectedClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || DataContext is not MainWindowViewModel vm) return;
+
+        int count = vm.BatchSelectedCount;
+        if (count == 0) return;
+
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = $"📦 Move {count} Selected Mod(s) to...", IsEnabled = false });
+        menu.Items.Add(new Separator());
+
+        var sections = vm.CoreMods.Where(m => m.IsSeparator).ToList();
+        foreach (var sec in sections)
+        {
+            string indent = new string(' ', (sec.SeparatorLevel - 1) * 3);
+            var item = new MenuItem
+            {
+                Header = $"{indent}[L{sec.SeparatorLevel}] {sec.Name}",
+                Foreground = Brush.Parse(sec.SeparatorTextColorHex)
+            };
+            item.Click += (_, _) => vm.SendBatchSelectedToSection(sec);
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(new Separator());
+
+        var topItem = new MenuItem { Header = "⬆️ Top of Load Order (#1)" };
+        topItem.Click += (_, _) => vm.SendBatchSelectedToEdge(toTop: true);
+        menu.Items.Add(topItem);
+
+        var bottomItem = new MenuItem { Header = "⬇️ Bottom of Load Order" };
+        bottomItem.Click += (_, _) => vm.SendBatchSelectedToEdge(toTop: false);
+        menu.Items.Add(bottomItem);
+
+        menu.Open(btn);
+    }
+
     private void OnSendToSectionButtonClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
@@ -171,14 +506,15 @@ public partial class MainWindow : Window
             menu.Open(btn);
         }
     }
+
     private void OnModLinkButtonClicked(object? sender, RoutedEventArgs e)
-{
-    if (sender is Button btn && btn.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
     {
-        if (mod.HasModPageUrl)
-            vm.OpenModPageCommand.Execute(mod);
+        if (sender is Button btn && btn.DataContext is InstalledModItem mod && DataContext is MainWindowViewModel vm)
+        {
+            if (mod.HasModPageUrl)
+                vm.OpenModPageCommand.Execute(mod);
+        }
     }
-}
 
     private void BuildModContextMenu(ContextMenu menu, InstalledModItem mod, MainWindowViewModel vm, bool includeLinkActions)
     {
@@ -222,7 +558,16 @@ public partial class MainWindow : Window
             menu.Items.Add(new Separator());
         }
 
-        var header = new MenuItem { Header = $"📂 Send '{mod.Name}' to...", IsEnabled = false };
+        int batchCount = !mod.IsSeparator && mod.IsBatchSelected ? vm.BatchSelectedCount : 0;
+        bool moveAsBatch = batchCount > 1;
+
+        var header = new MenuItem
+        {
+            Header = moveAsBatch
+                ? $"📦 Move {batchCount} Batch-Selected Mods to..."
+                : $"📂 Send '{mod.Name}' to...",
+            IsEnabled = false
+        };
         menu.Items.Add(header);
         menu.Items.Add(new Separator());
 
@@ -241,19 +586,31 @@ public partial class MainWindow : Window
                     Header = $"{indent}[L{sec.SeparatorLevel}] {sec.Name}",
                     Foreground = Brush.Parse(sec.SeparatorTextColorHex)
                 };
-                item.Click += (_, _) => vm.SendModToSection(mod, sec);
+                item.Click += (_, _) =>
+                {
+                    if (moveAsBatch) vm.SendBatchSelectedToSection(sec);
+                    else vm.SendModToSection(mod, sec);
+                };
                 menu.Items.Add(item);
             }
         }
 
         menu.Items.Add(new Separator());
 
-        var topItem = new MenuItem { Header = "⬆️ Top of Load Order (#1)" };
-        topItem.Click += (_, _) => vm.SendModToEdge(mod, toTop: true);
+        var topItem = new MenuItem { Header = moveAsBatch ? $"⬆️ Top of Load Order ({batchCount} mods)" : "⬆️ Top of Load Order (#1)" };
+        topItem.Click += (_, _) =>
+        {
+            if (moveAsBatch) vm.SendBatchSelectedToEdge(toTop: true);
+            else vm.SendModToEdge(mod, toTop: true);
+        };
         menu.Items.Add(topItem);
 
-        var bottomItem = new MenuItem { Header = "⬇️ Bottom of Load Order" };
-        bottomItem.Click += (_, _) => vm.SendModToEdge(mod, toTop: false);
+        var bottomItem = new MenuItem { Header = moveAsBatch ? $"⬇️ Bottom of Load Order ({batchCount} mods)" : "⬇️ Bottom of Load Order" };
+        bottomItem.Click += (_, _) =>
+        {
+            if (moveAsBatch) vm.SendBatchSelectedToEdge(toTop: false);
+            else vm.SendModToEdge(mod, toTop: false);
+        };
         menu.Items.Add(bottomItem);
     }
 
@@ -776,6 +1133,7 @@ public partial class MainWindow : Window
         var selectedFile = files.FirstOrDefault();
         if (selectedFile == null) return;
 
+        vm.CaptureBulkToggleSnapshot();
         string essPath = selectedFile.Path.LocalPath;
         string gamePath = vm.DiscoveredGamePathText;
         var coreSnapshot = vm.CoreMods.ToList();

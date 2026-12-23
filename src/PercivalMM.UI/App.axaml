@@ -5,5 +5,22 @@
 
     <Application.Styles>
         <SimpleTheme />
+        <Style Selector="ToolTip">
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Background" Value="#E54E00"/>
+            <Setter Property="Foreground" Value="#09090b"/>
+            <Setter Property="BorderBrush" Value="#fed7aa"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="MaxWidth" Value="460"/>
+            <Setter Property="MaxHeight" Value="340"/>
+        </Style>
+        <Style Selector="ToolTip TextBlock">
+            <Setter Property="Foreground" Value="#09090b"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
     </Application.Styles>
 </Application>

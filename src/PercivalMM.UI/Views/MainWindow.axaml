@@ -26,12 +26,13 @@
         <Grid Grid.Row="0" ClipToBounds="True">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- Top-Right Flush Banner Spanning Full Width -->
             <Image Grid.Column="0"
-                   Grid.ColumnSpan="2"
+                   Grid.ColumnSpan="3"
                    Source="{Binding ActiveGameBanner}"
                    HorizontalAlignment="Right"
                    VerticalAlignment="Center"
@@ -82,8 +83,85 @@
                 <TextBlock Text="Whom does the Grail serve? Linux Users my Lord" FontSize="12" Foreground="#8a8a93" Margin="0,5,0,0"/>
             </StackPanel>
 
+            <!-- GRAIL CHARGE RIG LOAD HUD CARD (Green -> Yellow -> Red Hardware Headroom Meter) -->
+            <Border Grid.Column="1"
+                    ToolTip.Tip="{Binding RigLoadTooltipText}"
+                    ToolTip.Placement="Bottom"
+                    Background="#CC121216"
+                    BorderBrush="{Binding RigLoadColorHex}"
+                    BorderThickness="1"
+                    CornerRadius="0"
+                    Padding="12,8"
+                    Margin="8,0,12,0"
+                    VerticalAlignment="Center"
+                    Width="286">
+                <StackPanel Spacing="5">
+                    <Grid ColumnDefinitions="*, Auto">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding RigLoadHeaderText}"
+                                   Foreground="{Binding RigLoadColorHex}"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center"/>
+                        <Border Grid.Column="1"
+                                Background="{Binding RigLoadBadgeBgHex}"
+                                BorderBrush="{Binding RigLoadColorHex}"
+                                BorderThickness="1"
+                                CornerRadius="0"
+                                Padding="5,1">
+                            <TextBlock Text="{Binding RigLoadTierLabel}"
+                                       Foreground="{Binding RigLoadColorHex}"
+                                       FontSize="9.5"
+                                       FontWeight="Bold"/>
+                        </Border>
+                    </Grid>
+
+                    <!-- Main Grail Charge Pressure Bar -->
+                    <Border Background="#09090b"
+                            BorderBrush="#27272a"
+                            BorderThickness="1"
+                            CornerRadius="0"
+                            Height="9"
+                            Width="260"
+                            HorizontalAlignment="Left"
+                            ClipToBounds="True">
+                        <Border Background="{Binding RigLoadColorHex}"
+                                Width="{Binding RigLoadBarWidth}"
+                                HorizontalAlignment="Left"
+                                CornerRadius="0"/>
+                    </Border>
+
+                    <!-- 3 Mini Subsystem Bars: VRAM • DRAW CALLS • SLOTS -->
+                    <Grid ColumnDefinitions="*, *, *" Margin="0,1,0,0">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="VRAM" FontSize="9" FontWeight="Bold" Foreground="#a1a1aa"/>
+                            <Border Background="#09090b" Width="36" Height="5" CornerRadius="0" ClipToBounds="True">
+                                <Border Background="{Binding RigVramColorHex}" Width="{Binding RigVramBarWidth}" HorizontalAlignment="Left"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="DRAW" FontSize="9" FontWeight="Bold" Foreground="#a1a1aa"/>
+                            <Border Background="#09090b" Width="36" Height="5" CornerRadius="0" ClipToBounds="True">
+                                <Border Background="{Binding RigDrawColorHex}" Width="{Binding RigDrawBarWidth}" HorizontalAlignment="Left"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock Text="SLOTS" FontSize="9" FontWeight="Bold" Foreground="#a1a1aa"/>
+                            <Border Background="#09090b" Width="36" Height="5" CornerRadius="0" ClipToBounds="True">
+                                <Border Background="{Binding RigSlotColorHex}" Width="{Binding RigSlotBarWidth}" HorizontalAlignment="Left"/>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="{Binding RigLoadSubtitleText}"
+                               FontSize="10"
+                               Foreground="#a1a1aa"
+                               TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+
             <!-- Top-Right Flush Banner -->
-            <Image Grid.Column="1"
+            <Image Grid.Column="2"
                    Source="{Binding ActiveGameBanner}"
                    HorizontalAlignment="Right"
                    VerticalAlignment="Stretch"
@@ -221,7 +299,9 @@
                                 Margin="3,0,0,0"/>
                     </Grid>
                     
-                    <Button Content="💾 Save Profile State"
+                    <Grid ColumnDefinitions="*, 6, Auto" Margin="0,4,0,6">
+                        <Button Grid.Column="0"
+                                Content="💾 Save Profile State"
                                 Command="{Binding SaveProfileCommand}"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
@@ -230,8 +310,19 @@
                                 BorderBrush="#E54E00"
                                 BorderThickness="1"
                                 FontWeight="SemiBold"
-                                Padding="8,6"
-                                Margin="0,4,0,6"/>
+                                Padding="8,6"/>
+                        <Button Grid.Column="2"
+                                Content="⏪ History"
+                                Click="OnRestoreProfileHistoryClicked"
+                                ToolTip.Tip="Browse and restore previous auto-saved snapshots of this profile (last 10 states)"
+                                HorizontalContentAlignment="Center"
+                                Background="#18181f"
+                                Foreground="#fbbf24"
+                                BorderBrush="#f59e0b"
+                                BorderThickness="1"
+                                FontWeight="SemiBold"
+                                Padding="8,6"/>
+                    </Grid>
                     <Grid ColumnDefinitions="*, 6, *" Margin="0,0,0,2">
                         <Button Grid.Column="0"
                                 Content="📥 Import Profile"
@@ -275,9 +366,9 @@
                             Margin="0,2,0,2"/>
 
                     <!-- HARMONIZED ACTION BUTTONS (Dark Slate + #E54E00 Ember Primary) -->
-                    <Button Content="🔄 Scan, Align &amp; Sync" 
+                    <Button Content="📡 Scan, Sync &amp; Gauge"
                             Command="{Binding TriggerSSDScanCommand}"
-                            ToolTip.Tip="Rescans target drive, deploys active mod containers, aligns mod versions to the game runtime, and guards incompatible SKSE plugins."
+                            ToolTip.Tip="Rescans target drive, deploys active mod containers, aligns mod versions, guards SKSE plugins, and recalculates the Rig Load HUD."
                             HorizontalAlignment="Stretch" 
                             HorizontalContentAlignment="Center"
                             Background="#27272a"
@@ -431,7 +522,7 @@
                         <RowDefinition Height="10"/>
                         <RowDefinition Height="1*" MinHeight="48"/>
                     </Grid.RowDefinitions>
-                                        <Grid Grid.Row="0" ColumnDefinitions="Auto, *" Margin="0,0,0,10">
+                                        <Grid Grid.Row="0" ColumnDefinitions="Auto, *, Auto" Margin="0,0,0,10">
                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,10,0">
                             <TextBlock Text="📡 Load Order"
                                        FontSize="16"
@@ -450,7 +541,30 @@
                                            Foreground="#a1a1aa"/>
                             </Border>
                         </StackPanel>
-                        <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Grid Grid.Column="1" ColumnDefinitions="*, Auto" Margin="0,0,10,0" VerticalAlignment="Center" MaxWidth="320" HorizontalAlignment="Stretch">
+                            <TextBox Grid.Column="0"
+                                     Text="{Binding ModSearchFilter}"
+                                     Watermark="🔍 Filter mods or DLL/ESP (e.g. dmenu.dll)..."
+                                     ToolTip.Tip="Search by mod name, Nexus ID, or any inner file (.dll, .esp, .esl, .bsa, .pex)"
+                                     Background="#18181f"
+                                     BorderBrush="#3f3f46"
+                                     Foreground="#f5f5f6"
+                                     FontSize="11"
+                                     Padding="8,4"/>
+                            <Button Grid.Column="1"
+                                    Content="✕"
+                                    IsVisible="{Binding HasModSearchFilter}"
+                                    Command="{Binding ClearModSearchCommand}"
+                                    ToolTip.Tip="Clear mod/file filter"
+                                    Background="#27272a"
+                                    BorderBrush="#3f3f46"
+                                    BorderThickness="1"
+                                    Foreground="#fca5a5"
+                                    FontSize="10"
+                                    Padding="6,4"
+                                    Margin="3,0,0,0"/>
+                        </Grid>
+                        <WrapPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button Content="+ Section"
                                     Command="{Binding AddCoreSeparatorCommand}"
                                     Background="#27272a"
@@ -461,7 +575,7 @@
                                     FontWeight="SemiBold"
                                     Padding="8,4"
                                     ToolTip.Tip="Create a new section divider (type a name in the top-left box first, or leave blank to auto-number)"/>
-                        <Button Content="🪄 Auto-Organize"
+                        <Button Content="{Binding AutoOrganizeButtonText}"
                                 Command="{Binding AutoOrganizeCoreModsCommand}"
                                 Background="#27272a"
                                 BorderBrush="#a855f7"
@@ -470,7 +584,7 @@
                                 FontSize="11"
                                 FontWeight="SemiBold"
                                 Padding="8,4"
-                                ToolTip.Tip="Auto-categorize and group mods using LOOT masterlist rules &amp; file inspection"/>
+                                ToolTip.Tip="Click to organize mods inside every section (keeps all sections &amp; custom sections intact) — cycles through Mod Hierarchy, A -> Z, and Oldest -> Newest"/>
                         <Button Content="🧬 Sort Plugins (LOOT)"
                                 Command="{Binding SortPluginsWithLootCommand}"
                                 Background="#27272a"
@@ -500,7 +614,39 @@
                                 FontSize="11"
                                 FontWeight="SemiBold"
                                 Padding="8,4"
-                                ToolTip.Tip="Disable all non-pinned mods in the Core load order"/>
+                                ToolTip.Tip="Disable all non-pinned mods in the Core load order (asks for confirmation first)"/>
+                        <Button Content="↩️ Undo"
+                                IsVisible="{Binding CanUndoBulkToggle}"
+                                Command="{Binding UndoBulkToggleCommand}"
+                                Background="#3b1d14"
+                                BorderBrush="#E54E00"
+                                BorderThickness="1"
+                                Foreground="#fb923c"
+                                FontSize="11"
+                                FontWeight="Bold"
+                                Padding="8,4"
+                                ToolTip.Tip="Restore exact mod enabled/disabled states from right before the last Enable All / Disable All / Save Match"/>
+                        <Button Content="{Binding BatchMoveButtonText}"
+                                IsVisible="{Binding HasBatchSelection}"
+                                Click="OnBatchMoveSelectedClicked"
+                                Background="#2a1d14"
+                                BorderBrush="#E54E00"
+                                BorderThickness="1.5"
+                                Foreground="#fb923c"
+                                FontSize="11"
+                                FontWeight="Bold"
+                                Padding="8,4"
+                                ToolTip.Tip="Move all batch-checked mods into a chosen section in one click"/>
+                        <Button Content="✖"
+                                IsVisible="{Binding HasBatchSelection}"
+                                Command="{Binding ClearBatchSelectionCommand}"
+                                Background="#27272a"
+                                BorderBrush="#3f3f46"
+                                BorderThickness="1"
+                                Foreground="#fca5a5"
+                                FontSize="11"
+                                Padding="6,4"
+                                ToolTip.Tip="Clear batch selection checkboxes"/>
                         <Button Content="📑 Section Templates"
                                 Command="{Binding AddBethesdaSectionsCommand}"
                                 Background="#27272a"
@@ -634,14 +780,19 @@
                     <Border Grid.Row="3" Background="#09090b" BorderBrush="#2a2a35" BorderThickness="1" CornerRadius="6" Padding="8">
                         <Grid RowDefinitions="Auto, *">
                             <!-- Table Column Headers -->
- <Grid Grid.Row="0" ColumnDefinitions="65, 60, *, 88, 142, 45" Margin="8,4,8,8">
-    <TextBlock Grid.Column="0" Text="Active" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
-    <TextBlock Grid.Column="1" Text="Rank" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
-    <TextBlock Grid.Column="2" Text="Installed Mod Bundle" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
-    <TextBlock Grid.Column="3" Text="Installed" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
-    <TextBlock Grid.Column="4" Text="Priority" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
-    <TextBlock Grid.Column="5" Text="Del" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
-</Grid>
+                    <Grid Grid.Row="0" ColumnDefinitions="78, 60, *, 48, 88, 168, 45" Margin="8,4,8,8">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" ToolTip.Tip="Green Left Box: Active (Enabled) | Orange Right Box: Select for Batch Move">
+                            <TextBlock Text="Act" FontSize="11.5" FontWeight="Bold" Foreground="#4ade80"/>
+                            <TextBlock Text="/" FontSize="11.5" FontWeight="Bold" Foreground="#71717a"/>
+                            <TextBlock Text="Sel" FontSize="11.5" FontWeight="Bold" Foreground="#fb923c"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="Rank" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
+                        <TextBlock Grid.Column="2" Text="Installed Mod Bundle" FontSize="12" FontWeight="Bold" Foreground="#71717a"/>
+                        <TextBlock Grid.Column="3" Text="Load" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
+                        <TextBlock Grid.Column="4" Text="Installed" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
+                        <TextBlock Grid.Column="5" Text="Priority" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
+                        <TextBlock Grid.Column="6" Text="Del" FontSize="12" FontWeight="Bold" Foreground="#71717a" HorizontalAlignment="Center"/>
+                    </Grid>
 
                             <!-- Virtualized Scrollable Rows -->
                             <ItemsControl Grid.Row="1" ItemsSource="{Binding CoreMods}">
@@ -874,12 +1025,37 @@
                                                 <Border.ContextMenu>
                                                     <ContextMenu Opening="OnModContextMenuOpening"/>
                                                 </Border.ContextMenu>
-                                                <Grid ColumnDefinitions="65, 60, *, 88, 142, 45">
-                                                    <CheckBox Grid.Column="0"
-                                                              IsChecked="{Binding IsEnabled}"
-                                                              Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleModCommand}"
-                                                              CommandParameter="{Binding}"
-                                                              VerticalAlignment="Center"/>
+                                                    <Grid ColumnDefinitions="78, 60, *, 48, 88, 168, 45">
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                        <CheckBox IsChecked="{Binding IsEnabled}"
+                                                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleModCommand}"
+                                                                  CommandParameter="{Binding}"
+                                                                  BorderBrush="#22c55e"
+                                                                  Foreground="#22c55e"
+                                                                  ToolTip.Tip="Enable / Disable mod (Green)"
+                                                                  VerticalAlignment="Center">
+                                                            <CheckBox.Resources>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked">#22c55e</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver">#4ade80</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked">#22c55e</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked">#22c55e</SolidColorBrush>
+                                                            </CheckBox.Resources>
+                                                        </CheckBox>
+                                                        <CheckBox IsChecked="{Binding IsBatchSelected}"
+                                                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleBatchSelectCommand}"
+                                                                  CommandParameter="{Binding}"
+                                                                  BorderBrush="#E54E00"
+                                                                  Foreground="#E54E00"
+                                                                  ToolTip.Tip="Select for Batch Move to a section (Orange)"
+                                                                  VerticalAlignment="Center">
+                                                            <CheckBox.Resources>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked">#E54E00</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver">#fb923c</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked">#E54E00</SolidColorBrush>
+                                                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked">#E54E00</SolidColorBrush>
+                                                            </CheckBox.Resources>
+                                                        </CheckBox>
+                                                    </StackPanel>
                                                     
                                                     <TextBlock Grid.Column="1"
                                                                Text="{Binding Priority, StringFormat='#{0}'}"
@@ -897,6 +1073,8 @@
                                                         <Border Grid.Column="1"
                                                                 IsVisible="{Binding HasConflicts}"
                                                                 ToolTip.Tip="{Binding ConflictTooltip}"
+                                                                ToolTip.Placement="Left"
+                                                                ToolTip.HorizontalOffset="-8"
                                                                 Background="#121216"
                                                                 BorderBrush="{Binding ConflictBadgeColorHex}"
                                                                 BorderThickness="1"
@@ -926,7 +1104,21 @@
                                                     </Border>
                                                     </Grid>
 
-                                                    <TextBlock Grid.Column="3"
+                                                    <!-- 3-Segment Per-Mod Load Meter ([■][■][■]) -->
+                                                    <StackPanel Grid.Column="3"
+                                                                Orientation="Horizontal"
+                                                                Spacing="2"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                ToolTip.Tip="{Binding RigImpactTooltip}"
+                                                                ToolTip.Placement="Left"
+                                                                ToolTip.HorizontalOffset="-8">
+                                                        <Border Width="10" Height="8" CornerRadius="0" Background="{Binding RigImpactColorHex}"/>
+                                                        <Border Width="10" Height="8" CornerRadius="0" Background="{Binding RigPip2BackgroundHex}"/>
+                                                        <Border Width="10" Height="8" CornerRadius="0" Background="{Binding RigPip3BackgroundHex}"/>
+                                                    </StackPanel>
+
+                                                    <TextBlock Grid.Column="4"
                                                                Text="{Binding InstalledDateText}"
                                                                ToolTip.Tip="{Binding InstalledDateTooltip}"
                                                                FontSize="11"
@@ -934,7 +1126,7 @@
                                                                HorizontalAlignment="Center"
                                                                VerticalAlignment="Center"/>
 
-                                                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
+                                                    <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
                                                         <Button Content="▲"
                                                                 Padding="5,2"
                                                                 FontSize="10"
@@ -964,7 +1156,14 @@
                                                                 Foreground="#38bdf8"
                                                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).SwitchModTierCommand}"
                                                                 CommandParameter="{Binding}"/>
-                                                        <Button Content="🌐"
+                                                        <Button Content="🔄"
+                                                                ToolTip.Tip="Reinstall mod or re-run its FOMOD installer in-place"
+                                                                Padding="5,2"
+                                                                FontSize="10"
+                                                                Background="#2a2a35"
+                                                                Foreground="#4ade80"
+                                                                Click="OnModReinstallButtonClicked"/>
+                                                                                                                        <Button Content="🌐"
                                                                 ToolTip.Tip="{Binding ModLinkTooltip}"
                                                                 Padding="5,2"
                                                                 FontSize="10"
@@ -973,7 +1172,7 @@
                                                                 Click="OnModLinkButtonClicked"/>
                                                     </StackPanel>
 
-                                                    <Button Grid.Column="5"
+                                                    <Button Grid.Column="6"
                                                             Content="🗑️"
                                                             Padding="6,2"
                                                             FontSize="11"

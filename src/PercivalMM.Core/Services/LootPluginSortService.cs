@@ -51,7 +51,13 @@ namespace PercivalMM.Core.Services
 
         private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
 
-        public static async Task EnsureMasterlistCachedAsync(string gameInstallPath, string steamAppId = "489830")
+        public static Task EnsureMasterlistCachedAsync(string gameInstallPath, string steamAppId = "489830") =>
+            UpdateMasterlistOnlineAsync(gameInstallPath, steamAppId, forceRefresh: false);
+
+        public static async Task<string> UpdateMasterlistOnlineAsync(
+            string gameInstallPath,
+            string steamAppId = "489830",
+            bool forceRefresh = false)
         {
             string? repoSlug = steamAppId switch
             {
@@ -60,14 +66,19 @@ namespace PercivalMM.Core.Services
                 "1716740" => "starfield",
                 _ => null
             };
-            if (repoSlug == null || string.IsNullOrWhiteSpace(gameInstallPath)) return;
+            if (repoSlug == null || string.IsNullOrWhiteSpace(gameInstallPath))
+                return "ℹ️ [LOOT Masterlist] No LOOT repository mapped for this title.";
 
             string cacheDir = Path.Combine(gameInstallPath, ModContainerService.StagingRootName, "Cache");
             Directory.CreateDirectory(cacheDir);
             string cacheFile = Path.Combine(cacheDir, $"loot_{repoSlug}_masterlist.yaml");
+            EnsureDefaultUserlistExists(cacheDir, repoSlug);
 
-            if (File.Exists(cacheFile) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(cacheFile)).TotalHours < 24)
-                return;
+            if (!forceRefresh && File.Exists(cacheFile) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(cacheFile)).TotalHours < 24)
+            {
+                int cachedCount = LoadCachedMasterlistMetadata(gameInstallPath, repoSlug).Count;
+                return $"✅ [LOOT Masterlist] Cached loot/{repoSlug} rules current ({cachedCount} plugins + userlist.yaml).";
+            }
 
             string host = "raw" + ".githubusercontent.com";
             foreach (var branch in new[] { "v0.26", "v0.25", "v0.21", "master" })
@@ -79,11 +90,41 @@ namespace PercivalMM.Core.Services
                     if (!string.IsNullOrWhiteSpace(yaml) && yaml.Contains("plugins:", StringComparison.OrdinalIgnoreCase))
                     {
                         await File.WriteAllTextAsync(cacheFile, yaml);
-                        return;
+                        int totalRules = LoadCachedMasterlistMetadata(gameInstallPath, repoSlug).Count;
+                        return $"🌐 [LOOT Masterlist] Updated loot/{repoSlug} ({branch}) — {totalRules} plugin rules + userlist.yaml active.";
                     }
                 }
                 catch { }
             }
+
+            return File.Exists(cacheFile)
+                ? "⚠️ [LOOT Masterlist] Offline — using cached masterlist + userlist.yaml rules."
+                : "⚠️ [LOOT Masterlist] Could not reach GitHub — using TES4 header + userlist.yaml rules.";
+        }
+
+        private static void EnsureDefaultUserlistExists(string cacheDir, string repoSlug)
+        {
+            string userlistFile = Path.Combine(cacheDir, $"loot_{repoSlug}_userlist.yaml");
+            if (File.Exists(userlistFile) || repoSlug != "skyrimse") return;
+
+            const string defaultSkyrimUserlist =
+@"# PercivalMM Custom LOOT Userlist Rules (never overwritten by online masterlist updates)
+plugins:
+  - name: 'ELFX Fixes.esp'
+    group: lighting
+    after:
+      - 'EnhancedLightsandFX.esp'
+  - name: 'ELFXShadows.esp'
+    group: lighting
+    after:
+      - 'EnhancedLightsandFX.esp'
+      - 'ELFX Fixes.esp'
+  - name: 'Water for ENB.esp'
+    group: water
+  - name: 'Alternate Start - Live Another Life.esp'
+    group: late_loaders
+";
+            try { File.WriteAllText(userlistFile, defaultSkyrimUserlist); } catch { }
         }
         public static PluginSortReport SortSkyrimPlugins(
             string gameInstallPath,
@@ -263,12 +304,21 @@ namespace PercivalMM.Core.Services
         private static Dictionary<string, LootPluginMetadata> LoadCachedMasterlistMetadata(string gameInstallPath, string repoSlug)
         {
             var result = new Dictionary<string, LootPluginMetadata>(StringComparer.OrdinalIgnoreCase);
-            string cacheFile = Path.Combine(gameInstallPath, ModContainerService.StagingRootName, "Cache", $"loot_{repoSlug}_masterlist.yaml");
-            if (!File.Exists(cacheFile)) return result;
+            string cacheDir = Path.Combine(gameInstallPath, ModContainerService.StagingRootName, "Cache");
+            EnsureDefaultUserlistExists(cacheDir, repoSlug);
+
+            ParseYamlMetadataFile(Path.Combine(cacheDir, $"loot_{repoSlug}_masterlist.yaml"), result);
+            ParseYamlMetadataFile(Path.Combine(cacheDir, $"loot_{repoSlug}_userlist.yaml"), result);
+            return result;
+        }
+
+        private static void ParseYamlMetadataFile(string yamlFile, Dictionary<string, LootPluginMetadata> result)
+        {
+            if (!File.Exists(yamlFile)) return;
 
             LootPluginMetadata? current = null;
             bool inAfter = false, inReq = false;
-            foreach (var rawLine in File.ReadLines(cacheFile))
+            foreach (var rawLine in File.ReadLines(yamlFile))
             {
                 string trimmed = rawLine.Trim();
                 if (trimmed.StartsWith("- name:", StringComparison.OrdinalIgnoreCase))
@@ -299,7 +349,7 @@ namespace PercivalMM.Core.Services
                     else if (!trimmed.StartsWith("-")) inAfter = inReq = false;
                 }
             }
-            return result;
         }
     }
 }
+

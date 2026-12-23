@@ -122,12 +122,201 @@ namespace PercivalMM.UI.ViewModels
             }
         }
 
+        private readonly Dictionary<string, List<string>> _containerInnerFilesIndex = new(StringComparer.OrdinalIgnoreCase);
+
+        private string _modSearchFilter = string.Empty;
+        public string ModSearchFilter
+        {
+            get => _modSearchFilter;
+            set
+            {
+                if (_modSearchFilter == value) return;
+                _modSearchFilter = value;
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(HasModSearchFilter));
+                ApplyModSearchFilter();
+            }
+        }
+
+        public bool HasModSearchFilter => !string.IsNullOrWhiteSpace(_modSearchFilter);
+
+        public ICommand ClearModSearchCommand => new RelayCommand(() => ModSearchFilter = string.Empty);
+
+        private List<string> GetOrIndexContainerInnerFiles(InstalledModItem mod)
+        {
+            if (mod.IsSeparator || string.IsNullOrEmpty(mod.StagingPath) || !Directory.Exists(mod.StagingPath))
+                return new List<string>();
+
+            if (_containerInnerFilesIndex.TryGetValue(mod.StagingPath, out var cached))
+                return cached;
+
+            var files = new List<string>();
+            try
+            {
+                foreach (var fullPath in Directory.EnumerateFiles(mod.StagingPath, "*", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(fullPath);
+                    if (name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith(".percival", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    files.Add(Path.GetRelativePath(mod.StagingPath, fullPath));
+                }
+            }
+            catch { }
+
+            _containerInnerFilesIndex[mod.StagingPath] = files;
+            return files;
+        }
+
+        private void ApplyModSearchFilter()
+        {
+            string q = _modSearchFilter.Trim();
+            if (string.IsNullOrEmpty(q))
+            {
+                RecalculateSectionVisibility(CoreMods);
+                return;
+            }
+
+            foreach (var item in CoreMods)
+            {
+                if (item.IsSeparator)
+                {
+                    item.IsVisibleInGrid = false;
+                    continue;
+                }
+
+                bool matchesNameOrId =
+                    item.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    (item.NexusModId.HasValue && item.NexusModId.Value.ToString().Contains(q, StringComparison.OrdinalIgnoreCase));
+
+                bool matchesInnerFile = !matchesNameOrId &&
+                    GetOrIndexContainerInnerFiles(item).Any(rel => rel.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+                item.IsVisibleInGrid = matchesNameOrId || matchesInnerFile;
+            }
+        }
+
+        private int _rigLoadPercent = 12;
+        public int RigLoadPercent
+        {
+            get => _rigLoadPercent;
+            set { _rigLoadPercent = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(RigLoadHeaderText)); RaisePropertyChanged(nameof(RigLoadBarWidth)); }
+        }
+
+        private string _rigLoadTierLabel = "SMOOTH";
+        public string RigLoadTierLabel
+        {
+            get => _rigLoadTierLabel;
+            set { _rigLoadTierLabel = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(RigLoadHeaderText)); }
+        }
+
+        private string _rigLoadColorHex = "#4ADE80";
+        public string RigLoadColorHex
+        {
+            get => _rigLoadColorHex;
+            set { _rigLoadColorHex = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigLoadBadgeBgHex = "#12261C";
+        public string RigLoadBadgeBgHex
+        {
+            get => _rigLoadBadgeBgHex;
+            set { _rigLoadBadgeBgHex = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigLoadSubtitleText = "Scanning rig headroom...";
+        public string RigLoadSubtitleText
+        {
+            get => _rigLoadSubtitleText;
+            set { _rigLoadSubtitleText = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigLoadTooltipText = "Calculating hardware headroom...";
+        public string RigLoadTooltipText
+        {
+            get => _rigLoadTooltipText;
+            set { _rigLoadTooltipText = value; RaisePropertyChanged(); }
+        }
+
+        private double _rigVramBarWidth = 10;
+        public double RigVramBarWidth
+        {
+            get => _rigVramBarWidth;
+            set { _rigVramBarWidth = value; RaisePropertyChanged(); }
+        }
+
+        private double _rigDrawBarWidth = 10;
+        public double RigDrawBarWidth
+        {
+            get => _rigDrawBarWidth;
+            set { _rigDrawBarWidth = value; RaisePropertyChanged(); }
+        }
+
+        private double _rigSlotBarWidth = 10;
+        public double RigSlotBarWidth
+        {
+            get => _rigSlotBarWidth;
+            set { _rigSlotBarWidth = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigVramColorHex = "#4ADE80";
+        public string RigVramColorHex
+        {
+            get => _rigVramColorHex;
+            set { _rigVramColorHex = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigDrawColorHex = "#4ADE80";
+        public string RigDrawColorHex
+        {
+            get => _rigDrawColorHex;
+            set { _rigDrawColorHex = value; RaisePropertyChanged(); }
+        }
+
+        private string _rigSlotColorHex = "#4ADE80";
+        public string RigSlotColorHex
+        {
+            get => _rigSlotColorHex;
+            set { _rigSlotColorHex = value; RaisePropertyChanged(); }
+        }
+
+        public string RigLoadHeaderText => $"⚔️ RIG LOAD: {RigLoadPercent}% • {RigLoadTierLabel}";
+        public double RigLoadBarWidth => Math.Clamp((RigLoadPercent / 100.0) * 244.0, 6.0, 244.0);
+
+        private static string GetSubBarColorHex(int pct) =>
+            pct <= 65 ? "#4ADE80" : (pct <= 85 ? "#FBBF24" : "#EF4444");
+
+        private void RefreshRigLoadGauge()
+        {
+            var est = SystemLoadEstimatorService.ComputeRigLoad(
+                CoreMods,
+                AssetMods,
+                SelectedGame?.SteamAppId ?? "489830");
+
+            RigLoadPercent = est.OverallPercent;
+            RigLoadTierLabel = est.TierLabel;
+            RigLoadColorHex = est.PrimaryColorHex;
+            RigLoadBadgeBgHex = est.BadgeBackgroundHex;
+            RigLoadSubtitleText = est.SubtitleText;
+            RigLoadTooltipText = est.DetailedTooltip;
+
+            RigVramBarWidth = Math.Clamp((est.VramPercent / 100.0) * 36.0, 4.0, 36.0);
+            RigDrawBarWidth = Math.Clamp((est.DrawCallPercent / 100.0) * 36.0, 4.0, 36.0);
+            RigSlotBarWidth = Math.Clamp((est.PluginSlotPercent / 100.0) * 36.0, 4.0, 36.0);
+
+            RigVramColorHex = GetSubBarColorHex(est.VramPercent);
+            RigDrawColorHex = GetSubBarColorHex(est.DrawCallPercent);
+            RigSlotColorHex = GetSubBarColorHex(est.PluginSlotPercent);
+        }
+
         private void RaiseModCountsChanged()
         {
             RaisePropertyChanged(nameof(CoreModCountText));
             RaisePropertyChanged(nameof(AssetModCountText));
             RaisePropertyChanged(nameof(TotalModCountText));
             RaisePropertyChanged(nameof(ProtonDllOverrideBadgeText));
+            RefreshRigLoadGauge();
         }
 
         public async Task ImportRootEnbOrReshadeFromPathAsync(string archivePath)
@@ -442,8 +631,28 @@ namespace PercivalMM.UI.ViewModels
         public string DisableIncompatibleButtonText => $"🛑 Disable Incompatible ({IncompatibleModCount})";
         public ICommand TriggerSSDScanCommand { get; }
         public ICommand ToggleModCommand { get; }
+        public ICommand ToggleBatchSelectCommand { get; }
+        public ICommand ClearBatchSelectionCommand { get; }
         public ICommand MoveModUpCommand { get; }
         public ICommand MoveModDownCommand { get; }
+
+        public int BatchSelectedCount => CoreMods.Count(m => !m.IsSeparator && m.IsBatchSelected);
+        public bool HasBatchSelection => BatchSelectedCount > 0;
+        public string BatchMoveButtonText => $"📦 Move Selected ({BatchSelectedCount}) ▾";
+
+        public void NotifyBatchSelectionChanged()
+        {
+            RaisePropertyChanged(nameof(BatchSelectedCount));
+            RaisePropertyChanged(nameof(HasBatchSelection));
+            RaisePropertyChanged(nameof(BatchMoveButtonText));
+        }
+
+        public void ClearBatchSelection()
+        {
+            foreach (var m in CoreMods)
+                m.IsBatchSelected = false;
+            NotifyBatchSelectionChanged();
+        }
         public ICommand DeleteModCommand { get; }
         public ICommand LaunchGameCommand { get; }
         public ICommand SwitchModTierCommand { get; }
@@ -464,6 +673,11 @@ namespace PercivalMM.UI.ViewModels
         public ICommand CheckUpdatesCommand { get; }
         public ICommand AutoOrganizeCoreModsCommand { get; }
         public ICommand SortPluginsWithLootCommand { get; }
+        public Func<bool, int, string, Task<bool>>? ConfirmBulkToggleAsync { get; set; }
+
+        private Dictionary<string, bool>? _lastBulkToggleSnapshot;
+        public bool CanUndoBulkToggle => _lastBulkToggleSnapshot != null && _lastBulkToggleSnapshot.Count > 0;
+        public ICommand UndoBulkToggleCommand { get; }
         public ICommand ActivateAllCoreModsCommand { get; }
         public ICommand DeactivateAllCoreModsCommand { get; }
         public ICommand DisableAllRootPresetsCommand { get; }
@@ -565,6 +779,8 @@ namespace PercivalMM.UI.ViewModels
 
             TriggerSSDScanCommand = new RelayCommand(ExecuteLiveStorageDriveScan);
             ToggleModCommand = new RelayCommand<InstalledModItem>(ExecuteToggleMod);
+            ToggleBatchSelectCommand = new RelayCommand<InstalledModItem>(_ => NotifyBatchSelectionChanged());
+            ClearBatchSelectionCommand = new RelayCommand(ClearBatchSelection);
             MoveModUpCommand = new RelayCommand<InstalledModItem>(mod => MoveModPriority(mod, -1));
             MoveModDownCommand = new RelayCommand<InstalledModItem>(mod => MoveModPriority(mod, 1));
             DeleteModCommand = new RelayCommand<InstalledModItem>(ExecuteDeleteMod);
@@ -587,8 +803,9 @@ namespace PercivalMM.UI.ViewModels
             CheckUpdatesCommand = new RelayCommand(async () => await ExecuteCheckUpdatesAsync());
             AutoOrganizeCoreModsCommand = new RelayCommand(async () => await ExecuteAutoOrganizeCoreModsAsync());
             SortPluginsWithLootCommand = new RelayCommand(async () => await ExecuteSortPluginsWithLootAsync());
-            ActivateAllCoreModsCommand = new RelayCommand(() => ExecuteSetAllCoreMods(true));
-            DeactivateAllCoreModsCommand = new RelayCommand(() => ExecuteSetAllCoreMods(false));
+            UndoBulkToggleCommand = new RelayCommand(ExecuteUndoBulkToggle);
+            ActivateAllCoreModsCommand = new RelayCommand(async () => await ExecuteSetAllCoreModsAsync(true));
+            DeactivateAllCoreModsCommand = new RelayCommand(async () => await ExecuteSetAllCoreModsAsync(false));
             DisableAllRootPresetsCommand = new RelayCommand(DisableAllRootPresets);
             AlignModVersionsCommand = new RelayCommand(async () => await ExecuteAlignModVersionsAsync());
             SwitchRuntimeVersionCommand = new RelayCommand(ExecuteSwitchRuntimeVersion);
@@ -678,8 +895,11 @@ namespace PercivalMM.UI.ViewModels
             {
                 DiscoveredGamePathText = pathResult;
                 TelemetryLogStreamText += $"\n[Radar Success] Locked target path: {pathResult}";
+                SystemLoadEstimatorService.InvalidateCache();
                 RefreshInstalledModsGrid();
                 RefreshProfiles();
+                RefreshRigLoadGauge();
+                Log($"📊 [Rig Load Gauge] Recalculated: {RigLoadPercent}% ({RigLoadTierLabel}) — {RigLoadSubtitleText}");
             }
             else
             {
@@ -692,8 +912,103 @@ namespace PercivalMM.UI.ViewModels
             RefreshGameRuntimeBanner();
         }
 
-                private void ExecuteSetAllCoreMods(bool targetState)
+        public void CaptureBulkToggleSnapshot()
         {
+            var snap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mod in CoreMods)
+            {
+                if (mod.IsSeparator) continue;
+                string key = !string.IsNullOrWhiteSpace(mod.StagingPath) ? mod.StagingPath : mod.Name;
+                snap[key] = mod.IsEnabled;
+            }
+            _lastBulkToggleSnapshot = snap;
+            RaisePropertyChanged(nameof(CanUndoBulkToggle));
+        }
+
+        private void ExecuteUndoBulkToggle()
+        {
+            if (_lastBulkToggleSnapshot == null || _lastBulkToggleSnapshot.Count == 0)
+                return;
+
+            int restored = 0;
+            foreach (var mod in CoreMods)
+            {
+                if (mod.IsSeparator) continue;
+                string key = !string.IsNullOrWhiteSpace(mod.StagingPath) ? mod.StagingPath : mod.Name;
+                if (_lastBulkToggleSnapshot.TryGetValue(key, out bool prev) && mod.IsEnabled != prev)
+                {
+                    mod.IsEnabled = prev;
+                    restored++;
+                    if (!string.IsNullOrEmpty(mod.StagingPath))
+                    {
+                        var manifest = ModContainerService.LoadManifest(mod.StagingPath);
+                        if (manifest != null)
+                        {
+                            manifest.IsEnabled = prev;
+                            ModContainerService.SaveManifest(mod.StagingPath, manifest);
+                        }
+                    }
+                }
+            }
+
+            _lastBulkToggleSnapshot = null;
+            RaisePropertyChanged(nameof(CanUndoBulkToggle));
+            RaiseModCountsChanged();
+            ScheduleSyncAndSave();
+            RunConflictCheck();
+            Log($"↩️ [Undo Toggle] Restored previous enabled state across {restored} mod(s).");
+        }
+
+        public List<ProfileService.ProfileHistorySnapshot> GetSelectedProfileHistory()
+        {
+            if (SelectedProfile == null || !Directory.Exists(DiscoveredGamePathText))
+                return new List<ProfileService.ProfileHistorySnapshot>();
+
+            return _profileService.ListProfileHistory(DiscoveredGamePathText, SelectedProfile.Name);
+        }
+
+        public string TogglePinSelectedProfileHistory(string snapshotFilePath) =>
+            _profileService.TogglePinHistorySnapshot(snapshotFilePath);
+
+        public void RestoreSelectedProfileHistory(string snapshotFilePath)
+        {
+            if (SelectedProfile == null || !Directory.Exists(DiscoveredGamePathText)) return;
+
+            var restored = _profileService.RestoreHistorySnapshot(DiscoveredGamePathText, snapshotFilePath);
+            if (restored == null) return;
+
+            _isApplyingProfile = true;
+            try
+            {
+                RefreshProfiles();
+                _selectedProfile = Profiles.FirstOrDefault(p => p.Name.Equals(restored.Name, StringComparison.OrdinalIgnoreCase));
+                _activeProfileName = _selectedProfile?.Name;
+                RaisePropertyChanged(nameof(SelectedProfile));
+                if (_selectedProfile != null)
+                    ApplySelectedProfile(_selectedProfile, _selectedProfile.Name);
+            }
+            finally
+            {
+                _isApplyingProfile = false;
+            }
+
+            Log($"⏪ [Profile History] Rolled back '{restored.Name}' to saved snapshot.");
+        }
+
+        private async Task ExecuteSetAllCoreModsAsync(bool targetState)
+        {
+            int modCount = CoreMods.Count(m => !m.IsSeparator);
+            if (modCount == 0) return;
+
+            if (ConfirmBulkToggleAsync != null)
+            {
+                string profName = SelectedProfile?.Name ?? "Active Profile";
+                bool confirmed = await ConfirmBulkToggleAsync(targetState, modCount, profName);
+                if (!confirmed) return;
+            }
+
+            CaptureBulkToggleSnapshot();
+
             int changed = 0;
             int keptPinned = 0;
 
@@ -734,46 +1049,140 @@ namespace PercivalMM.UI.ViewModels
             string pinnedNote = (!targetState && keptPinned > 0)
                 ? $" ({keptPinned} pinned foundation mod(s) kept active)"
                 : string.Empty;
-            Log($"⚡ [Batch Toggle] {(targetState ? "Enabled" : "Disabled")} {changed} mod(s){pinnedNote}.");
+            Log($"⚡ [Batch Toggle] {(targetState ? "Enabled" : "Disabled")} {changed} mod(s){pinnedNote}. (Click '↩️ Undo' to revert)");
         }
 
-        private async Task ExecuteAutoOrganizeCoreModsAsync()
+        private enum AutoOrganizeMode
         {
-            if (string.IsNullOrWhiteSpace(DiscoveredGamePathText) || !Directory.Exists(DiscoveredGamePathText))
-                return;
+            ModHierarchy = 0,
+            Alphabetical = 1,
+            OldestToNewest = 2
+        }
 
-            BeginLoading();
-            try
+        private AutoOrganizeMode _autoOrganizeMode = AutoOrganizeMode.ModHierarchy;
+
+        public string AutoOrganizeButtonText => _autoOrganizeMode switch
+        {
+            AutoOrganizeMode.ModHierarchy => "🪄 Organize: Hierarchy",
+            AutoOrganizeMode.Alphabetical => "🪄 Organize: A → Z",
+            AutoOrganizeMode.OldestToNewest => "🪄 Organize: Oldest → Newest",
+            _ => "🪄 Auto-Organize"
+        };
+
+        private static int GetHierarchyWeight(InstalledModItem mod)
+        {
+            string name = mod.Name;
+            if (name.Contains("Unofficial Skyrim", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("SKSE", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Address Library", StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            if (name.Contains("Framework", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Resource", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Base", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Core", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Library", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Extender", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Helper", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Replacer", StringComparison.OrdinalIgnoreCase))
+                return 1;
+
+            if (name.Contains("Patch", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Fix", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Addon", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Add-on", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Shadows", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Enhancer", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Particle", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Compatibility", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("ESL", StringComparison.OrdinalIgnoreCase))
+                return 3;
+
+            return 2;
+        }
+
+        private IEnumerable<InstalledModItem> SortSectionBucket(List<InstalledModItem> bucket, AutoOrganizeMode mode)
+        {
+            return mode switch
             {
-                var snapshot = CoreMods.ToList();
-                string gamePath = DiscoveredGamePathText;
-                string gameName = SelectedGame.GameName;
-                string appId = SelectedGame.SteamAppId;
+                AutoOrganizeMode.Alphabetical => bucket
+                    .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase),
 
-                var result = await ModCategoryOrganizerService.AutoOrganizeCoreModsAsync(
-                    gamePath,
-                    gameName,
-                    appId,
-                    snapshot);
+                AutoOrganizeMode.OldestToNewest => bucket
+                    .OrderBy(m => m.InstalledAtUtc ?? DateTime.MaxValue)
+                    .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase),
 
-                ModContainerService.InvalidateContainerCache();
-                ConflictDetectorService.InvalidateCache();
-                RefreshInstalledModsGrid();
-                ScheduleSyncAndSave();
-                RunConflictCheck();
+                _ => bucket
+                    .OrderBy(GetHierarchyWeight)
+                    .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            };
+        }
 
-                string sourceTag = result.UsedOnlineMasterlist ? "fetched online LOOT masterlist" : "cached LOOT masterlist + file rules";
-                Log($"🪄 [Auto-Organize] Categorized {result.CategorizedCount} mod(s) into sections " +
-                    $"({result.LootMatchedCount} LOOT plugin match(es), {result.CreatedSeparatorsCount} new divider(s), {sourceTag}).");
-            }
-            catch (Exception ex)
+        private Task ExecuteAutoOrganizeCoreModsAsync()
+        {
+            if (CoreMods.Count == 0) return Task.CompletedTask;
+
+            var activeMode = _autoOrganizeMode;
+            var rebuilt = new List<InstalledModItem>(CoreMods.Count);
+            var currentBucket = new List<InstalledModItem>();
+
+            foreach (var item in CoreMods)
             {
-                Log($"❌ [Auto-Organize Error] {ex.Message}");
+                if (item.IsSeparator)
+                {
+                    if (currentBucket.Count > 0)
+                    {
+                        rebuilt.AddRange(SortSectionBucket(currentBucket, activeMode));
+                        currentBucket.Clear();
+                    }
+                    rebuilt.Add(item);
+                }
+                else
+                {
+                    currentBucket.Add(item);
+                }
             }
-            finally
+
+            if (currentBucket.Count > 0)
+                rebuilt.AddRange(SortSectionBucket(currentBucket, activeMode));
+
+            CoreMods.Clear();
+            foreach (var item in rebuilt)
+                CoreMods.Add(item);
+
+            EnforceSkyrimCoreFoundation();
+
+            for (int i = 0; i < CoreMods.Count; i++)
             {
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => EndLoading());
+                CoreMods[i].Priority = i + 1;
+                if (!string.IsNullOrEmpty(CoreMods[i].StagingPath))
+                {
+                    var manifest = ModContainerService.LoadManifest(CoreMods[i].StagingPath);
+                    if (manifest != null)
+                    {
+                        manifest.Priority = i + 1;
+                        ModContainerService.SaveManifest(CoreMods[i].StagingPath, manifest);
+                    }
+                }
             }
+
+            RecalculateSectionVisibility(CoreMods);
+            ScheduleSyncAndSave();
+            RunConflictCheck();
+
+            string appliedLabel = activeMode switch
+            {
+                AutoOrganizeMode.ModHierarchy => "Mod Hierarchy (Masters -> Core -> Patches)",
+                AutoOrganizeMode.Alphabetical => "Alphabetical (A -> Z)",
+                AutoOrganizeMode.OldestToNewest => "Oldest -> Newest",
+                _ => "Mod Hierarchy"
+            };
+
+            _autoOrganizeMode = (AutoOrganizeMode)(((int)_autoOrganizeMode + 1) % 3);
+            RaisePropertyChanged(nameof(AutoOrganizeButtonText));
+
+            Log($"🪄 [Auto-Organize] Sorted mods within each section by {appliedLabel}. Next click: {AutoOrganizeButtonText.Replace("🪄 ", "")}.");
+            return Task.CompletedTask;
         }
 
         private async Task ExecuteSortPluginsWithLootAsync()
@@ -784,18 +1193,29 @@ namespace PercivalMM.UI.ViewModels
             BeginLoading();
             try
             {
-                Log($"🧬 [LOOT Sort] Refreshing online LOOT masterlist and sorting Plugins.txt for {SelectedGame.GameName}...");
+                Log($"🧬 [LOOT Sort] Building 13-section Bethesda hierarchy (preserving custom sections) and sorting Plugins.txt for {SelectedGame.GameName}...");
                 await LootPluginSortService.EnsureMasterlistCachedAsync(DiscoveredGamePathText, SelectedGame.SteamAppId);
+
+                var orgResult = await ModCategoryOrganizerService.AutoOrganizeCoreModsAsync(
+                    DiscoveredGamePathText,
+                    SelectedGame.GameName,
+                    SelectedGame.SteamAppId,
+                    CoreMods.ToList());
+
+                ModContainerService.InvalidateContainerCache();
+                ConflictDetectorService.InvalidateCache();
+                RefreshInstalledModsGrid();
+                AutoSaveSelectedProfile();
 
                 if (ActiveGameDef?.SyncEngine == "SkyrimSE")
                 {
                     string syncResult = SkyrimConfigSync.SyncLoadOrder(DiscoveredGamePathText, InstalledMods);
-                    Log($"✅ [LOOT Sort] {syncResult}");
+                    Log($"✅ [LOOT Sort] Routed {orgResult.CategorizedCount} mod(s) into sub-sections ({orgResult.LootMatchedCount} LOOT match(es), custom sections kept intact) & {syncResult}");
                 }
                 else
                 {
                     SyncActiveGameConfig();
-                    Log($"✅ [LOOT Sort] Synced plugin load order for {SelectedGame.GameName}.");
+                    Log($"✅ [LOOT Sort] Routed {orgResult.CategorizedCount} mod(s) into sub-sections & synced plugin load order for {SelectedGame.GameName}.");
                 }
             }
             catch (Exception ex)
@@ -1007,6 +1427,7 @@ namespace PercivalMM.UI.ViewModels
                     m => new SavedUpdateBadgeState(m.LatestVersion, m.BadgeTheme, m.ForceShowAlignedBadge),
                     StringComparer.OrdinalIgnoreCase);
 
+            _containerInnerFilesIndex.Clear();
             CoreMods.Clear();
             AssetMods.Clear();
 
@@ -1170,7 +1591,9 @@ namespace PercivalMM.UI.ViewModels
                     }
                 }
             }
-            RecalculateSectionVisibility(CoreMods);           
+            RecalculateSectionVisibility(CoreMods);
+            if (!string.IsNullOrWhiteSpace(_modSearchFilter))
+                ApplyModSearchFilter();
             RecalculateSectionVisibility(AssetMods);
             RaiseModCountsChanged();
             RefreshDetectedProtonTools();
@@ -1781,6 +2204,11 @@ namespace PercivalMM.UI.ViewModels
             if (existingBase != null)
                 return existingBase;
 
+            if (SelectedGame.SteamAppId == "489830" && !CoreMods.Any(m => m.IsSeparator))
+            {
+                ExecuteAddBethesdaSections();
+            }
+
             var baseProfile = _profileService.CaptureCurrentState(
                 "Base",
                 SelectedGame.GameName,
@@ -1877,7 +2305,7 @@ namespace PercivalMM.UI.ViewModels
                 AssetMods,
                 existingId);
 
-            _profileService.SaveProfile(DiscoveredGamePathText, captured);
+            _profileService.SaveProfile(DiscoveredGamePathText, captured, forceHistorySnapshot: true);
             NewProfileName = string.Empty;
 
             _isApplyingProfile = true;
@@ -2251,22 +2679,31 @@ namespace PercivalMM.UI.ViewModels
             {
                 "01. CORE & ENGINE FIXES",
                 "02. USER INTERFACE & HUD",
-                "03. GAMEPLAY & COMBAT",
-                "04. NPCS, FOLLOWERS & QUESTS",
-                "05. VISUALS, LIGHTING & TEXTURES",
-                "06. AUDIO & CONFLICT PATCHES"
+                "03. GAMEPLAY, COMBAT & MAGIC",
+                "04. ANIMATIONS & SKELETONS (OAR / DAR / NEMESIS)",
+                "05. CHARACTERS, BODY, HAIR & NPCS",
+                "06. ARMOR, WEAPONS & GEAR",
+                "07. CITIES, TOWNS & WORLDSPACE",
+                "08A. BASE TEXTURES, SMIM & ARCHITECTURE",
+                "08B. FLORA, TREES, LANDSCAPE & WATER",
+                "08C. WEATHER, ATMOSPHERE & VOLUMETRICS",
+                "08D. LIGHTING, EMBERS, ENB LIGHTS & PATCHES",
+                "09. AUDIO, QUESTS & CONFLICT PATCHES",
+                "10. GENERATED OUTPUTS"
             };
 
+            int added = 0;
             foreach (var sec in starterSections)
             {
                 if (!CoreMods.Any(m => m.IsSeparator && m.Name.Equals(sec, StringComparison.OrdinalIgnoreCase)))
                 {
                     CreatePersistedSeparator(sec, ModTier.Core);
+                    added++;
                 }
             }
 
             RefreshInstalledModsGrid();
-            Log("📑 [Radar Action] Initialized Bethesda load-order section dividers.");
+            Log($"📑 [Section Templates] Added {added} Bethesda load-order section divider(s) (existing & custom sections preserved).");
         }
         private void ExecuteCycleSeparatorLevel(InstalledModItem? separator)
         {
@@ -2460,6 +2897,15 @@ namespace PercivalMM.UI.ViewModels
             BeginLoading();
             try
             {
+                if (Directory.Exists(DiscoveredGamePathText))
+                {
+                    string lootUpdateMsg = await LootPluginSortService.UpdateMasterlistOnlineAsync(
+                        DiscoveredGamePathText,
+                        SelectedGame.SteamAppId,
+                        forceRefresh: true);
+                    Log(lootUpdateMsg);
+                }
+
                 var allMods = CoreMods.Concat(AssetMods).Where(m => !m.IsSeparator).ToList();
                 int linkedCount = allMods.Count(m => m.NexusModId.HasValue && m.NexusModId.Value > 0);
                 Log($"🔍 [Update Check] Querying Nexus Mods API for {linkedCount} linked mod(s) in {SelectedGame.GameName}...");
@@ -2469,6 +2915,7 @@ namespace PercivalMM.UI.ViewModels
                     SelectedGame.GameName,
                     NexusApiKey,
                     Log);
+
 
                 string rlNote = rateLimitRemaining >= 0 ? $" (API quota remaining: {rateLimitRemaining})" : string.Empty;
                 Log(updatesFound > 0
@@ -2716,8 +3163,63 @@ namespace PercivalMM.UI.ViewModels
                 return;
             }
 
+            if (sourceList == CoreMods && source.IsBatchSelected && BatchSelectedCount > 1)
+            {
+                var batch = CoreMods.Where(m => !m.IsSeparator && m.IsBatchSelected).ToList();
+                var anchor = CoreMods[newIndex];
+                foreach (var item in batch)
+                    CoreMods.Remove(item);
+
+                int insertIdx = CoreMods.IndexOf(anchor);
+                if (insertIdx < 0) insertIdx = CoreMods.Count;
+                else if (newIndex > oldIndex) insertIdx++;
+
+                for (int i = 0; i < batch.Count; i++)
+                {
+                    CoreMods.Insert(Math.Clamp(insertIdx + i, 0, CoreMods.Count), batch[i]);
+                    batch[i].IsBatchSelected = false;
+                }
+
+                NotifyBatchSelectionChanged();
+                FinalizePriorityReorder(CoreMods, source);
+                Log($"📦 [Batch Drag] Moved {batch.Count} selected mod(s) together.");
+                return;
+            }
+
             sourceList.Move(oldIndex, newIndex);
             FinalizePriorityReorder(sourceList, source);
+        }
+
+        public void SendBatchSelectedToSection(InstalledModItem targetSection)
+        {
+            if (!targetSection.IsSeparator) return;
+            var selected = CoreMods.Where(m => !m.IsSeparator && m.IsBatchSelected).ToList();
+            if (selected.Count == 0) return;
+
+            foreach (var mod in selected)
+            {
+                SendModToSection(mod, targetSection);
+                mod.IsBatchSelected = false;
+            }
+
+            NotifyBatchSelectionChanged();
+            Log($"📦 [Batch Move] Moved {selected.Count} mod(s) -> '{targetSection.Name}'.");
+        }
+
+        public void SendBatchSelectedToEdge(bool toTop)
+        {
+            var selected = CoreMods.Where(m => !m.IsSeparator && m.IsBatchSelected).ToList();
+            if (selected.Count == 0) return;
+
+            var ordered = toTop ? selected.AsEnumerable().Reverse().ToList() : selected;
+            foreach (var mod in ordered)
+            {
+                SendModToEdge(mod, toTop);
+                mod.IsBatchSelected = false;
+            }
+
+            NotifyBatchSelectionChanged();
+            Log($"📦 [Batch Move] Moved {selected.Count} mod(s) to {(toTop ? "Top" : "Bottom")} of Load Order.");
         }
 
         public void SendModToSection(InstalledModItem mod, InstalledModItem targetSection)

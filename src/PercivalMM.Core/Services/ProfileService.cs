@@ -53,14 +53,130 @@ public class ProfileService
         return profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public void SaveProfile(string gameInstallPath, PlaythroughProfile profile)
+    public static string GetProfileHistoryDirectory(string gameInstallPath, string profileName)
+        => Path.Combine(GetProfileFolder(gameInstallPath, profileName), ".history");
+
+    public sealed class ProfileHistorySnapshot
+    {
+        public required string FilePath { get; init; }
+        public required DateTime TimestampLocal { get; init; }
+        public bool IsPinned { get; init; }
+        public int EnabledCoreCount { get; init; }
+        public int TotalCoreCount { get; init; }
+        public List<string> EnabledModNames { get; init; } = new();
+        public List<string> EnabledRootNames { get; init; } = new();
+        public string DisplayLabel =>
+            $"{(IsPinned ? "⭐ " : "")}{TimestampLocal:yyyy-MM-dd HH:mm:ss}  —  {EnabledCoreCount} / {TotalCoreCount} active";
+        public override string ToString() => DisplayLabel;
+    }
+
+    public List<ProfileHistorySnapshot> ListProfileHistory(string gameInstallPath, string profileName)
+    {
+        string histDir = GetProfileHistoryDirectory(gameInstallPath, profileName);
+        if (!Directory.Exists(histDir)) return new List<ProfileHistorySnapshot>();
+
+        var files = Directory.GetFiles(histDir, "pinned_*.json")
+            .Concat(Directory.GetFiles(histDir, "profile_*.json"))
+            .ToList();
+
+        var list = new List<ProfileHistorySnapshot>();
+        foreach (string file in files)
+        {
+            try
+            {
+                var snap = JsonSerializer.Deserialize<PlaythroughProfile>(File.ReadAllText(file), JsonOptions);
+                if (snap == null) continue;
+                var coreMods = snap.Mods.Where(m => !m.IsSeparator).ToList();
+                bool pinned = Path.GetFileName(file).StartsWith("pinned_", StringComparison.OrdinalIgnoreCase);
+
+                list.Add(new ProfileHistorySnapshot
+                {
+                    FilePath = file,
+                    TimestampLocal = File.GetLastWriteTime(file),
+                    IsPinned = pinned,
+                    EnabledCoreCount = coreMods.Count(m => m.IsEnabled),
+                    TotalCoreCount = coreMods.Count,
+                    EnabledModNames = coreMods.Where(m => m.IsEnabled).Select(m => m.Name).ToList(),
+                    EnabledRootNames = snap.AssetPacks.Where(a => !a.IsSeparator && a.IsEnabled).Select(a => a.Name).ToList()
+                });
+            }
+            catch { }
+        }
+
+        return list
+            .OrderByDescending(s => s.IsPinned)
+            .ThenByDescending(s => s.TimestampLocal)
+            .ToList();
+    }
+
+    public string TogglePinHistorySnapshot(string snapshotFilePath)
+    {
+        if (!File.Exists(snapshotFilePath)) return snapshotFilePath;
+
+        string dir = Path.GetDirectoryName(snapshotFilePath)!;
+        string name = Path.GetFileName(snapshotFilePath);
+        DateTime origTime = File.GetLastWriteTimeUtc(snapshotFilePath);
+
+        string targetPath = name.StartsWith("pinned_", StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(dir, "profile_" + name.Substring(7))
+            : Path.Combine(dir, name.StartsWith("profile_", StringComparison.OrdinalIgnoreCase)
+                ? "pinned_" + name.Substring(8)
+                : "pinned_" + name);
+
+        if (!snapshotFilePath.Equals(targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Move(snapshotFilePath, targetPath, overwrite: true);
+            File.SetLastWriteTimeUtc(targetPath, origTime);
+        }
+
+        return targetPath;
+    }
+    public PlaythroughProfile? RestoreHistorySnapshot(string gameInstallPath, string snapshotFilePath)
+    {
+        if (!File.Exists(snapshotFilePath)) return null;
+        var restored = JsonSerializer.Deserialize<PlaythroughProfile>(File.ReadAllText(snapshotFilePath), JsonOptions);
+        if (restored == null) return null;
+
+        SaveProfile(gameInstallPath, restored, skipHistoryBackup: true);
+        return restored;
+    }
+
+    public void SaveProfile(string gameInstallPath, PlaythroughProfile profile, bool skipHistoryBackup = false, bool forceHistorySnapshot = false)
     {
         string profileDir = GetProfileFolder(gameInstallPath, profile.Name);
         Directory.CreateDirectory(profileDir);
         Directory.CreateDirectory(Path.Combine(profileDir, "Saves"));
 
-        profile.LastModifiedUtc = DateTime.UtcNow;
         string filePath = Path.Combine(profileDir, "profile.json");
+        if (!skipHistoryBackup && File.Exists(filePath))
+        {
+            try
+            {
+                string histDir = GetProfileHistoryDirectory(gameInstallPath, profile.Name);
+                Directory.CreateDirectory(histDir);
+
+                var existingSnaps = Directory.GetFiles(histDir, "profile_*.json")
+                    .OrderByDescending(f => f)
+                    .ToList();
+
+                bool isCooldownElapsed = existingSnaps.Count == 0 ||
+                    (DateTime.UtcNow - File.GetLastWriteTimeUtc(existingSnaps[0])).TotalMinutes >= 2.0;
+
+                if (forceHistorySnapshot || isCooldownElapsed)
+                {
+                    string stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss_fff");
+                    File.Copy(filePath, Path.Combine(histDir, $"profile_{stamp}.json"), overwrite: true);
+
+                    foreach (var old in Directory.GetFiles(histDir, "profile_*.json").OrderByDescending(f => f).Skip(10))
+                    {
+                        try { File.Delete(old); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        profile.LastModifiedUtc = DateTime.UtcNow;
         string json = JsonSerializer.Serialize(profile, JsonOptions);
         File.WriteAllText(filePath, json);
     }

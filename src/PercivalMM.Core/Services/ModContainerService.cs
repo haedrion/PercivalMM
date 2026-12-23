@@ -546,12 +546,28 @@ namespace PercivalMM.Core.Services
             }
             catch { }
 
-            // Ensure Skyrim SE runtime script-extender data folders exist as real writable directories
-            // (prevents PapyrusUtil / Wearable Lanterns / JContainers Read/Write failures under Wine/Proton)
+            // Ensure Skyrim SE runtime script-extender data folders & staged empty SKSE/Plugins subdirs exist
+            // (prevents PapyrusUtil / Wearable Lanterns / JContainers / dMenu Read/Write failures under Wine/Proton)
             if (gameSteamAppId == "489830" && Directory.Exists(defaultDeployRoot))
             {
                 string sksePluginsDir = Path.Combine(defaultDeployRoot, "SKSE", "Plugins");
                 Directory.CreateDirectory(sksePluginsDir);
+
+                foreach (var item in activeContainers)
+                {
+                    if (string.IsNullOrEmpty(item.StagingPath)) continue;
+                    string stagedSksePlugins = Path.Combine(item.StagingPath, "Data", "SKSE", "Plugins");
+                    if (!Directory.Exists(stagedSksePlugins)) continue;
+
+                    foreach (var subDir in Directory.EnumerateDirectories(stagedSksePlugins, "*", SearchOption.AllDirectories))
+                    {
+                        string relSub = Path.GetRelativePath(stagedSksePlugins, subDir);
+                        string liveSub = ResolveCaseInsensitiveTargetPathCached(sksePluginsDir, Path.Combine(relSub, "_"), caseCache);
+                        string? liveSubDir = Path.GetDirectoryName(liveSub);
+                        if (!string.IsNullOrEmpty(liveSubDir))
+                            Directory.CreateDirectory(liveSubDir);
+                    }
+                }
 
                 string[] writableSkseDataDirs =
                 {
